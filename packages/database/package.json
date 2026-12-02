@@ -13,6 +13,7 @@
     "generate": "prisma generate",
     "migrate": "prisma migrate dev",
     "migrate:deploy": "prisma migrate deploy",
+    "seed": "tsx src/seed.ts",
     "studio": "prisma studio",
     "build": "prisma generate && tsc -p tsconfig.json",
     "lint": "eslint .",
@@ -28,6 +29,7 @@
     "@campus-os/config": "workspace:*",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
-    "prisma": "7.10.1"
+    "prisma": "7.10.1",
+    "tsx": "^4.23.15"
   }
 }

@@ -24,6 +24,10 @@ logs/
 npm-debug.log*
 pnpm-debug.log*
 
+# Local dev uploads & email previews
+apps/api/uploads/
+apps/api/.dev-emails/
+
 # OS & editor artifacts
 .DS_Store
 Thumbs.db

@@ -1,5 +1,11 @@
+import { GeistMono } from "geist/font/mono";
+import { GeistSans } from "geist/font/sans";
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { AuthProvider } from "@/components/AuthProvider";
+import { Navbar } from "@/components/Navbar";
+import { ToastProvider } from "@/components/ui/Toast";
+import { getServerAuth } from "@/lib/server-auth";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -14,42 +20,35 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#fafafa",
+  themeColor: "#fafaf8",
 };
 
 interface RootLayoutProps {
   children: ReactNode;
 }
 
-export default function RootLayout({ children }: RootLayoutProps) {
+export default async function RootLayout({ children }: RootLayoutProps) {
+  const initialAuth = await getServerAuth();
+
   return (
-    <html lang="en">
-      <body className="min-h-screen flex flex-col bg-[var(--background)] text-[var(--foreground)] selection:bg-zinc-900 selection:text-zinc-50">
-        <header className="border-b border-[var(--border)] bg-[var(--surface)]">
-          <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-6">
-            <div className="flex items-center gap-2.5">
-              <span
-                aria-hidden="true"
-                className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-zinc-950 text-xs font-semibold text-zinc-50"
-              >
-                C
-              </span>
-              <span className="text-sm font-semibold tracking-tight text-zinc-950">CampusOS</span>
-            </div>
-            <span className="rounded-full border border-[var(--border)] bg-zinc-50 px-2.5 py-0.5 text-xs font-medium text-zinc-600">
-              Foundation
-            </span>
-          </div>
-        </header>
-
-        <main className="flex flex-1 flex-col">{children}</main>
-
-        <footer className="border-t border-[var(--border)] bg-[var(--surface)]">
-          <div className="mx-auto flex max-w-5xl flex-col gap-1 px-6 py-4 text-xs text-[var(--muted)] sm:flex-row sm:items-center sm:justify-between">
-            <span>CampusOS</span>
-            <span>Technical Foundation · Phase 1</span>
-          </div>
-        </footer>
+    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
+      <body className="flex min-h-screen flex-col bg-[#FAFAF8] text-[#171717] selection:bg-[#C8F36A] selection:text-[#171717]">
+        <ToastProvider>
+          <AuthProvider initialAuth={initialAuth}>
+            <Navbar />
+            <main className="flex flex-1 flex-col">{children}</main>
+            <footer className="border-t border-[#E7E5E0] bg-white/80">
+              <div className="mx-auto flex max-w-5xl flex-col gap-2 px-6 py-5 text-xs text-[#57534E] sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="inline-block h-2 w-2 rounded-full bg-[#C8F36A] ring-1 ring-[#171717]" />
+                  <span className="font-medium text-[#171717]">CampusOS</span>
+                  <span>· Built for verified college communities</span>
+                </div>
+                <span>Student Identity & Campus Verification</span>
+              </div>
+            </footer>
+          </AuthProvider>
+        </ToastProvider>
       </body>
     </html>
   );

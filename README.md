@@ -2,16 +2,16 @@
 
 **One platform. Everything happening inside your college.**
 
-CampusOS is a college-focused student platform and marketplace. This repository currently implements **Phase 1: Technical Foundation** — setting up the monorepo, Next.js frontend, Express.js REST API, PostgreSQL + Prisma database layer, code quality tooling, Docker setup, and CI pipeline.
+CampusOS is a college-exclusive student platform. Phases 1 and 2 establish the monorepo foundation, Neon PostgreSQL + Prisma 7 database layer, Argon2id cookie-based authentication, email verification, college selection & verification separation, student onboarding, avatar uploads, public student profiles, and backend-enforced authorization.
 
 ---
 
 ## Technology Stack
 
-- **Frontend (`apps/web`):** Next.js (App Router), React, TypeScript, Tailwind CSS, ESLint
-- **Backend (`apps/api`):** Node.js, Express.js, TypeScript, Zod, Helmet, CORS, Morgan
-- **Database (`packages/database`):** PostgreSQL, Prisma ORM (`@prisma/client` + `@prisma/adapter-pg`)
-- **Tooling:** pnpm workspaces, Docker & Docker Compose, ESLint, Prettier, GitHub Actions
+- **Frontend (`apps/web`):** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Geist font, Lucide icons, ESLint
+- **Backend (`apps/api`):** Node.js 24 LTS, Express 5, TypeScript, Zod 4, Argon2id (`@node-rs/argon2`), Helmet, CORS, rate limiting, Multer, S3 SDK
+- **Database (`packages/database`):** PostgreSQL (Neon), Prisma 7 (`@prisma/client` + `@prisma/adapter-pg` + `pg`)
+- **Tooling:** pnpm workspaces, Docker Compose (optional local DB), ESLint, Prettier, GitHub Actions
 
 ---
 
@@ -20,55 +20,29 @@ CampusOS is a college-focused student platform and marketplace. This repository 
 ```text
 CampusOS/
 ├── apps/
-│   ├── web/                        # Next.js frontend (App Router, Tailwind CSS)
-│   │   ├── public/
+│   ├── web/                          # Next.js App Router frontend
 │   │   └── src/
-│   │       ├── app/                # Root layout, page, error boundaries, not-found
-│   │       └── lib/                # Public environment validation
-│   └── api/                        # Express.js REST API
+│   │       ├── app/                  # /, /signup, /login, /verify-email, /forgot-password,
+│   │       │                         # /reset-password, /onboarding, /profile/[username],
+│   │       │                         # /settings/profile, /settings/account
+│   │       ├── components/           # Shared UI design system, Navbar, OnboardingWizard, forms
+│   │       └── lib/                  # Public env validation, API client, SSR auth helpers
+│   └── api/                          # Express REST API
 │       └── src/
-│           ├── config/             # Zod environment validation
-│           ├── middleware/         # Request logger, 404 handler, error handler
-│           ├── routes/             # API route definitions (/api/health, /api/health/ready)
-│           ├── utils/              # Structured logger
-│           ├── app.ts              # Express app factory
-│           ├── app.test.ts         # API integration tests
-│           └── server.ts           # HTTP server & graceful shutdown
+│           ├── config/               # Zod environment validation
+│           ├── middleware/           # Auth/permissions, CSRF, rate limits, logger, errors
+│           ├── modules/              # auth, colleges, profiles, admin (routes/controllers/services/schemas)
+│           ├── routes/               # /api/health, /api/health/ready & module router
+│           ├── services/             # Email (dev / Resend) & Storage (local / S3) adapters
+│           └── utils/                # Argon2id/SHA-256 crypto & structured logger
 ├── packages/
-│   ├── database/                   # Shared Prisma schema, client & DB helpers
-│   │   ├── prisma/
-│   │   │   └── schema.prisma
-│   │   ├── prisma.config.ts
-│   │   └── src/
-│   │       └── index.ts
-│   └── config/                     # Shared TypeScript & ESLint configs
-│       ├── eslint/
-│       └── tsconfig/
+│   ├── database/                     # Prisma 7 schema, migrations, client singleton & seed
+│   └── config/                       # Shared tsconfig & ESLint configs
 ├── docs/
-│   ├── architecture/
-│   │   └── overview.md
-│   └── development/
-│       ├── CONTRIBUTING.md
-│       └── DEPLOYMENT.md
-├── .github/
-│   └── workflows/
-│       └── ci.yml
-├── docker-compose.yml
-├── pnpm-workspace.yaml
-├── package.json
-├── .env.example
-├── .prettierrc
-├── .prettierignore
-└── .gitignore
+│   ├── architecture/overview.md
+│   └── development/{CONTRIBUTING,DEPLOYMENT}.md
+└── .github/workflows/ci.yml
 ```
-
----
-
-## Prerequisites
-
-- **Node.js:** `>= 22.0.0` (Node 24 LTS recommended)
-- **pnpm:** `>= 10.0.0` (Corepack: `corepack enable`)
-- **Docker & Docker Compose:** Required to run PostgreSQL locally
 
 ---
 
@@ -82,69 +56,33 @@ pnpm install
 
 ### 2. Configure Environment Variables
 
-Copy the template `.env.example` to `.env` at the repository root:
-
 ```bash
 cp .env.example .env
 ```
 
-Review `.env` — the defaults match `docker-compose.yml` for local development.
+Set `DATABASE_URL` in `.env` (pointing to your Neon PostgreSQL branch or local Docker PostgreSQL).
 
-| Variable              | Used By                         | Scope                 | Description                             |
-| --------------------- | ------------------------------- | --------------------- | --------------------------------------- |
-| `POSTGRES_USER`       | Docker Compose                  | Local DB              | PostgreSQL username                     |
-| `POSTGRES_PASSWORD`   | Docker Compose                  | Local DB              | PostgreSQL password                     |
-| `POSTGRES_DB`         | Docker Compose                  | Local DB              | PostgreSQL database name                |
-| `POSTGRES_PORT`       | Docker Compose                  | Local DB              | Host port mapped to Postgres `5432`     |
-| `DATABASE_URL`        | `apps/api`, `packages/database` | Private (Server only) | PostgreSQL connection string            |
-| `NODE_ENV`            | `apps/api`                      | Server                | `development`, `test`, or `production`  |
-| `PORT`                | `apps/api`                      | Server                | Express server port (default `4000`)    |
-| `LOG_LEVEL`           | `apps/api`                      | Server                | `debug`, `info`, `warn`, or `error`     |
-| `WEB_URL`             | `apps/api`                      | Server                | Allowed CORS origin(s), comma-separated |
-| `NEXT_PUBLIC_API_URL` | `apps/web`                      | Public (Browser)      | Base URL for the backend API            |
+- **Local Development Email:** `EMAIL_PROVIDER=development` logs verification and password reset URLs directly to the API server console (never pretending external delivery). For real email delivery, configure `EMAIL_PROVIDER=resend` and `RESEND_API_KEY`.
+- **Local Development Storage:** `STORAGE_PROVIDER=local` stores validated JPEG/PNG/WebP avatars in `apps/api/uploads/avatars` and serves them at `/uploads/...`. For production, configure `STORAGE_PROVIDER=s3`.
 
-> **Security:** Never commit `.env` files or use `NEXT_PUBLIC_` for private credentials such as `DATABASE_URL`.
-
-### 3. Start PostgreSQL
-
-Start the PostgreSQL container in the background:
+### 3. Apply Migrations & Seed Initial College
 
 ```bash
-docker compose up -d
+pnpm db:migrate:deploy
+pnpm db:seed
 ```
 
-Check container health:
+`pnpm db:seed` creates/updates **Bhagwan Parshuram Institute of Technology (BPIT)** with no hardcoded or invented email domains. Confirmed institutional domains can be supplied via `SEED_BPIT_EMAIL_DOMAINS` or database records.
 
-```bash
-docker compose ps
-```
-
-### 4. Generate Prisma Client
-
-```bash
-pnpm db:generate
-```
-
-### 5. Run Frontend & Backend
-
-Start both `apps/api` (`http://localhost:4000`) and `apps/web` (`http://localhost:3000`):
+### 4. Start Frontend & Backend
 
 ```bash
 pnpm dev
 ```
 
-Or run each service individually:
-
-```bash
-pnpm dev:api
-pnpm dev:web
-```
-
-### 6. Verify Endpoints
-
-- **Frontend:** Open `http://localhost:3000`
-- **API Liveness:** `curl http://localhost:4000/api/health`
-- **API Database Readiness:** `curl http://localhost:4000/api/health/ready`
+- **Frontend:** `http://localhost:3000`
+- **API:** `http://localhost:4000`
+- **API Health:** `http://localhost:4000/api/health` and `http://localhost:4000/api/health/ready`
 
 ---
 
@@ -157,20 +95,15 @@ pnpm dev:web
 | `pnpm dev:api`           | Run Express API only (`http://localhost:4000`)                      |
 | `pnpm build`             | Build `@campus-os/database`, `@campus-os/api`, and `@campus-os/web` |
 | `pnpm lint`              | Run ESLint across all workspace packages                            |
-| `pnpm typecheck`         | Generate Prisma Client and run `tsc --noEmit` across all packages   |
+| `pnpm typecheck`         | Build DB types and run `tsc --noEmit` across all packages           |
 | `pnpm format`            | Format all files with Prettier                                      |
 | `pnpm format:check`      | Check formatting with Prettier                                      |
-| `pnpm test`              | Run automated tests across workspace packages                       |
+| `pnpm test`              | Run API unit and integration tests                                  |
 | `pnpm db:generate`       | Generate Prisma Client                                              |
-| `pnpm db:migrate`        | Create and apply a development migration                            |
+| `pnpm db:migrate`        | Create and apply a development Prisma migration                     |
 | `pnpm db:migrate:deploy` | Apply pending migrations in production/CI                           |
+| `pnpm db:seed`           | Seed initial college data (idempotent)                              |
 | `pnpm db:studio`         | Open Prisma Studio                                                  |
-
----
-
-## Deployment
-
-See [docs/development/DEPLOYMENT.md](docs/development/DEPLOYMENT.md) for production setup instructions targeting Vercel (`apps/web`), Render (`apps/api`), and Managed PostgreSQL (Neon).
 
 ---
 
@@ -179,35 +112,3 @@ See [docs/development/DEPLOYMENT.md](docs/development/DEPLOYMENT.md) for product
 - [Architecture Overview](docs/architecture/overview.md)
 - [Contributing Guide](docs/development/CONTRIBUTING.md)
 - [Deployment Guide](docs/development/DEPLOYMENT.md)
-
----
-
-## Troubleshooting
-
-### `pnpm: command not found`
-
-Enable Corepack so `pnpm` is available on your PATH:
-
-```bash
-corepack enable
-```
-
-### `GET /api/health/ready` returns `503 Service Unavailable`
-
-1. Verify Docker is running and the PostgreSQL container is healthy:
-   ```bash
-   docker compose ps
-   ```
-2. Confirm `DATABASE_URL` in `.env` matches `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, and `POSTGRES_PORT`.
-
-### `Invalid backend environment configuration` on API startup
-
-Ensure `.env` exists at the repository root (copied from `.env.example`) and includes valid `WEB_URL` and `DATABASE_URL` values.
-
-### TypeScript errors importing `@campus-os/database`
-
-Generate the Prisma Client and build the database package:
-
-```bash
-pnpm --filter @campus-os/database build
-```

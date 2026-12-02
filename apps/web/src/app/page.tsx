@@ -1,34 +1,222 @@
-export default function HomePage() {
+import {
+  ArrowRight,
+  CheckCircle2,
+  MailCheck,
+  ShieldCheck,
+  Sparkles,
+  UserCheck,
+} from "lucide-react";
+import Link from "next/link";
+import { Avatar } from "@/components/ui/Avatar";
+import { Badge } from "@/components/ui/Badge";
+import { Card } from "@/components/ui/Card";
+import { CampusCardSticker, EnvelopeSticker, SparkSticker } from "@/components/ui/Illustrations";
+import { getServerAuth } from "@/lib/server-auth";
+
+export default async function HomePage() {
+  const auth = await getServerAuth();
+  const primaryMembership = auth?.memberships[0];
+  const needsOnboarding = Boolean(auth && !auth.profile?.profileCompletedAt);
+  const needsEmailVerification = Boolean(auth && !auth.user.emailVerifiedAt);
+
   return (
-    <section className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center px-6 py-20 sm:py-28">
-      <div className="max-w-2xl">
-        <p className="text-xs font-medium uppercase tracking-[0.14em] text-[var(--muted)]">
-          Platform Architecture
-        </p>
-
-        <h1 className="mt-4 text-4xl font-semibold tracking-tight text-zinc-950 sm:text-5xl">
-          CampusOS
-        </h1>
-
-        <p className="mt-4 text-lg leading-relaxed text-zinc-600 sm:text-xl">
-          One platform. Everything happening inside your college.
-        </p>
-
-        <div className="mt-10 grid gap-4 border-t border-[var(--border)] pt-8 sm:grid-cols-3">
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
-            <p className="text-xs font-medium text-[var(--muted)]">Web Client</p>
-            <p className="mt-1 text-sm font-medium text-zinc-900">Next.js App Router</p>
+    <div className="bg-subtle-grid flex-1">
+      <section className="mx-auto max-w-5xl px-6 pt-12 pb-16 sm:pt-20 sm:pb-24">
+        <div className="mx-auto max-w-3xl text-center">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#E7E5E0] bg-white px-3.5 py-1.5 text-xs font-medium text-[#44403C] shadow-2xs">
+            <SparkSticker className="h-4 w-4" />
+            <span>College-exclusive student platform</span>
           </div>
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
-            <p className="text-xs font-medium text-[var(--muted)]">API Service</p>
-            <p className="mt-1 text-sm font-medium text-zinc-900">Express REST API</p>
-          </div>
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
-            <p className="text-xs font-medium text-[var(--muted)]">Data Layer</p>
-            <p className="mt-1 text-sm font-medium text-zinc-900">PostgreSQL + Prisma</p>
+
+          <h1 className="mt-6 text-4xl font-semibold tracking-tight text-[#171717] sm:text-6xl sm:leading-[1.06]">
+            One platform. Everything happening inside your college.
+          </h1>
+
+          <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-[#57534E] sm:text-lg">
+            Create your verified student identity, connect with your campus, showcase your skills
+            and interests, and get ready for everything coming to CampusOS.
+          </p>
+
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            {!auth ? (
+              <>
+                <Link
+                  href="/signup"
+                  className="inline-flex h-12 items-center gap-2 rounded-full bg-[#C8F36A] px-6 text-sm font-semibold text-[#171717] border border-[#b4df56] shadow-xs transition-all hover:bg-[#B9E855]"
+                >
+                  Create student account
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+                <Link
+                  href="/login"
+                  className="inline-flex h-12 items-center gap-2 rounded-full border border-[#E7E5E0] bg-white px-6 text-sm font-medium text-[#171717] shadow-2xs transition-colors hover:bg-[#F4F3EF]"
+                >
+                  Log in
+                </Link>
+              </>
+            ) : (
+              <>
+                {needsOnboarding ? (
+                  <Link
+                    href="/onboarding"
+                    className="inline-flex h-12 items-center gap-2 rounded-full bg-[#C8F36A] px-6 text-sm font-semibold text-[#171717] border border-[#b4df56] shadow-xs transition-all hover:bg-[#B9E855]"
+                  >
+                    Continue onboarding
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                ) : (
+                  <Link
+                    href={`/profile/${auth.profile?.username}`}
+                    className="inline-flex h-12 items-center gap-2 rounded-full bg-[#171717] px-6 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#2a2a2a]"
+                  >
+                    Open my profile
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                )}
+                <Link
+                  href="/settings/account"
+                  className="inline-flex h-12 items-center gap-2 rounded-full border border-[#E7E5E0] bg-white px-6 text-sm font-medium text-[#171717] shadow-2xs transition-colors hover:bg-[#F4F3EF]"
+                >
+                  Account & verification
+                </Link>
+              </>
+            )}
           </div>
         </div>
-      </div>
-    </section>
+
+        {auth && (
+          <Card className="mx-auto mt-10 max-w-3xl" padding="md">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3.5">
+                <Avatar
+                  name={auth.profile?.fullName ?? "Student"}
+                  imageUrl={auth.profile?.profileImageUrl}
+                  size="lg"
+                />
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-semibold text-[#171717]">
+                      Welcome back, {auth.profile?.fullName}
+                    </h2>
+                    {primaryMembership && (
+                      <Badge
+                        tone={
+                          primaryMembership.verificationStatus === "VERIFIED"
+                            ? "lime"
+                            : primaryMembership.verificationStatus === "REJECTED"
+                              ? "coral"
+                              : "butter"
+                        }
+                      >
+                        {primaryMembership.college.shortName ?? primaryMembership.college.name} ·{" "}
+                        {primaryMembership.verificationStatus.toLowerCase()}
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="mt-1 text-sm text-[#57534E]">
+                    @{auth.profile?.username} ·{" "}
+                    {needsEmailVerification ? "Email verification pending" : "Email verified"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {needsEmailVerification && (
+                  <Link
+                    href="/verify-email"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#E7E5E0] bg-[#FFF0A8] px-3.5 text-xs font-semibold text-[#171717] transition-colors hover:bg-[#fae68b]"
+                  >
+                    <MailCheck className="h-3.5 w-3.5" />
+                    Verify email
+                  </Link>
+                )}
+                <Link
+                  href="/settings/profile"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#E7E5E0] bg-[#FAFAF8] px-3.5 text-xs font-medium text-[#171717] transition-colors hover:bg-[#F4F3EF]"
+                >
+                  Edit profile
+                </Link>
+              </div>
+            </div>
+          </Card>
+        )}
+
+        <div className="mt-14 grid gap-5 md:grid-cols-12">
+          <Card tone="butter" padding="lg" className="md:col-span-5 flex flex-col justify-between">
+            <div>
+              <Badge tone="neutral">Student Identity</Badge>
+              <h2 className="mt-4 text-2xl font-semibold tracking-tight text-[#171717]">
+                Your campus profile, not an ERP form.
+              </h2>
+              <p className="mt-2.5 text-sm leading-relaxed text-[#44403C]">
+                Share your course, branch, graduation year, skills, and interests in a clean
+                personal profile built for classmates and collaborators.
+              </p>
+            </div>
+            <div className="mt-6 flex items-center justify-between rounded-2xl border border-[#171717]/10 bg-white/90 p-3.5">
+              <div className="flex items-center gap-2.5">
+                <UserCheck className="h-4 w-4 text-[#171717]" />
+                <span className="text-xs font-semibold text-[#171717]">
+                  Customizable @username & tags
+                </span>
+              </div>
+              <Sparkles className="h-4 w-4 text-[#57534E]" />
+            </div>
+          </Card>
+
+          <div className="grid gap-5 md:col-span-7">
+            <div className="grid gap-5 sm:grid-cols-2">
+              <Card tone="lavender" padding="md" className="flex flex-col justify-between">
+                <div className="flex items-start justify-between gap-2">
+                  <Badge tone="neutral">Email</Badge>
+                  <EnvelopeSticker className="h-14 w-14" />
+                </div>
+                <div className="mt-4">
+                  <h3 className="text-lg font-semibold text-[#171717]">Verified accounts</h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-[#44403C]">
+                    Argon2id passwords, HttpOnly sessions, and single-use verification & reset
+                    links.
+                  </p>
+                </div>
+              </Card>
+
+              <Card tone="sky" padding="md" className="flex flex-col justify-between">
+                <div className="flex items-start justify-between gap-2">
+                  <Badge tone="neutral">Campus</Badge>
+                  <CampusCardSticker className="h-14 w-14" />
+                </div>
+                <div className="mt-4">
+                  <h3 className="text-lg font-semibold text-[#171717]">College verification</h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-[#44403C]">
+                    Email confirmation and college membership verification stay cleanly separated.
+                  </p>
+                </div>
+              </Card>
+            </div>
+
+            <Card tone="lime" padding="md">
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 text-[#171717]" />
+                    <span className="text-xs font-semibold uppercase tracking-wider text-[#2F5200]">
+                      Ready for CampusOS Modules
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-sm font-medium text-[#171717]">
+                    Foundational roles, private account isolation, and verified campus memberships
+                    are live for Phase 3+.
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-xs font-semibold text-[#171717] shadow-2xs">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#2F5200]" />
+                  Phase 2 Active
+                </div>
+              </div>
+            </Card>
+          </div>
+        </div>
+      </section>
+    </div>
   );
 }

@@ -21,6 +21,7 @@
     "db:generate": "pnpm --filter @campus-os/database generate",
     "db:migrate": "pnpm --filter @campus-os/database migrate",
     "db:migrate:deploy": "pnpm --filter @campus-os/database migrate:deploy",
+    "db:seed": "pnpm --filter @campus-os/database seed",
     "db:studio": "pnpm --filter @campus-os/database studio"
   },
   "devDependencies": {

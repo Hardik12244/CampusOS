@@ -1,55 +1,51 @@
-# CampusOS — Architecture Overview (Phase 1)
+# CampusOS — Architecture Overview (Phase 2)
 
-CampusOS is organized as a **pnpm workspace monorepo** with strict separation between the frontend web application, the backend REST API, the shared database package, and shared build/lint configuration.
+CampusOS is organized as a **pnpm workspace monorepo** with strict separation between the Next.js frontend, Express REST API, shared PostgreSQL/Prisma package, and shared build/lint configuration.
 
 ## Workspace Packages
 
-| Package               | Path                | Responsibility                                                                                |
-| --------------------- | ------------------- | --------------------------------------------------------------------------------------------- |
-| `@campus-os/web`      | `apps/web`          | Next.js (App Router) frontend, React Server Components by default, Tailwind CSS.              |
-| `@campus-os/api`      | `apps/api`          | Express.js REST API, Zod environment/request validation, security middleware, health checks.  |
-| `@campus-os/database` | `packages/database` | Prisma schema, Prisma Client generation, `pg` connection pool, database connectivity helpers. |
-| `@campus-os/config`   | `packages/config`   | Shared strict `tsconfig` presets and shared ESLint flat configuration.                        |
+| Package               | Path                | Responsibility                                                                                                 |
+| --------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `@campus-os/web`      | `apps/web`          | Next.js App Router UI, Geist typography, pastel startup design system, auth/onboarding/profile/settings pages. |
+| `@campus-os/api`      | `apps/api`          | Express 5 REST API, Argon2id auth, HttpOnly sessions, CSRF protection, rate limiting, email/storage adapters.  |
+| `@campus-os/database` | `packages/database` | Prisma 7 schema, migrations, `pg` pool + `@prisma/adapter-pg` client, and college seed scripts.                |
+| `@campus-os/config`   | `packages/config`   | Shared strict `tsconfig` presets and shared ESLint 9 flat configuration.                                       |
 
 ## Component Interaction
 
 ```
 Browser / Client
        │
-       ▼  HTTPS (NEXT_PUBLIC_API_URL)
+       ▼  HTTPS + HttpOnly Cookie + X-CampusOS-Request: 1
 ┌─────────────────────────┐       REST / JSON       ┌──────────────────────────┐
 │  @campus-os/web         │ ──────────────────────► │  @campus-os/api          │
 │  Next.js App Router     │                         │  Express 5 + Zod + Helmet│
 └─────────────────────────┘                         └──────────────────────────┘
                                                                  │
-                                                                 │ Workspace Import
-                                                                 ▼
-┌─────────────────────────┐                         ┌──────────────────────────┐
-│  @campus-os/config      │  Shared TS/ESLint       │  @campus-os/database     │
-│  tsconfig + eslint      │ ◄ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ │  Prisma 7 + @prisma/pg   │
-└─────────────────────────┘                         └──────────────────────────┘
-                                                                 │
-                                                                 │ TCP / SSL (DATABASE_URL)
-                                                                 ▼
-                                                    ┌──────────────────────────┐
-                                                    │  PostgreSQL 17           │
-                                                    │  Docker (dev) / Managed  │
-                                                    └──────────────────────────┘
+                                     ┌───────────────────────────┼───────────────────────────┐
+                                     ▼                           ▼                           ▼
+                         ┌────────────────────┐      ┌────────────────────┐      ┌────────────────────┐
+                         │ @campus-os/database│      │   EmailService     │      │   StorageService   │
+                         │ Prisma 7 + Neon PG │      │ Dev / Resend       │      │ Local / S3 (R2)    │
+                         └────────────────────┘      └────────────────────┘      └────────────────────┘
 ```
 
-## Key Architectural Boundaries
+## Phase 2 Security & Domain Boundaries
 
-1. **No direct database access from `apps/web`:**
-   `apps/web` does not import `@campus-os/database` or read `DATABASE_URL`. All data persistence and validation live behind `@campus-os/api`.
+1. **Private account vs. public profile isolation:**
+   - `User` stores authentication credentials (`email`, `passwordHash`, `emailVerifiedAt`, `accountStatus`, `platformRole`).
+   - `Profile` stores public campus identity (`fullName`, `username`, `profileImageUrl`, `bio`, `course`, `branch`, `graduationYear`, `skills`, `interests`).
+   - Public profile endpoints (`GET /api/profiles/:username`) never return private account fields, session records, or token hashes.
 
-2. **Environment isolation:**
-   - Only `NEXT_PUBLIC_*` variables are exposed to browser bundles.
-   - `DATABASE_URL` and server secrets belong strictly to `apps/api` and `packages/database` (CLI migrations).
-   - Local `.env` files are loaded only in non-production modes; production deployments inject environment variables via platform settings.
+2. **Email verification vs. college verification:**
+   - Email verification proves ownership of an email inbox (`User.emailVerifiedAt`).
+   - College verification establishes campus membership (`CollegeMembership.verificationStatus`: `PENDING`, `VERIFIED`, `REJECTED`).
+   - Selecting a college never auto-verifies membership. Automatic domain verification triggers only when an active `CollegeEmailDomain` is explicitly configured for that college and matches the user's verified email domain.
 
-3. **App vs. Server separation in `apps/api`:**
-   - `src/app.ts` builds and exports `createApp()` without binding a network port, enabling fast, isolated HTTP tests.
-   - `src/server.ts` starts the HTTP listener and registers `SIGINT`/`SIGTERM` handlers for graceful HTTP and PostgreSQL pool shutdown.
+3. **Cookie-based session & CSRF architecture:**
+   - Opaque random session tokens are generated with `crypto.randomBytes(32)` and stored exclusively as SHA-256 hashes in `sessions`.
+   - Cookies are `HttpOnly`, `Secure` in production, and protected against CSRF via `Origin` verification, `Sec-Fetch-Site` rejection of `cross-site` calls, and the required `X-CampusOS-Request: 1` header.
 
-4. **Shared database client singleton:**
-   - `packages/database` exposes `getPrismaClient()`, `checkDatabaseConnection()`, and `disconnectDatabase()` backed by `@prisma/adapter-pg` and `pg.Pool`, caching the client on `globalThis` to prevent connection pool exhaustion during development reloads.
+4. **Backend-enforced authorization:**
+   - Middleware enforces `requireAuth`, `requireVerifiedEmail`, `requireVerifiedCollege`, `requirePlatformAdmin`, and college-scoped `requireCollegeAdmin(collegeIdParam)`.
+   - Client requests cannot set `role`, `platformRole`, or `verificationStatus`.

@@ -65,6 +65,12 @@ jobs:
       - name: Run TypeScript typechecks
         run: pnpm typecheck
 
+      - name: Apply database migrations
+        run: pnpm db:migrate:deploy
+
+      - name: Seed initial college data
+        run: pnpm db:seed
+
       - name: Run tests
         run: pnpm test
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { Button } from "@/components/ui/Button";
 
 interface ErrorBoundaryProps {
   error: Error & { digest?: string };
@@ -11,24 +12,23 @@ export default function ErrorBoundary({ error, reset }: ErrorBoundaryProps) {
   useEffect(() => {
     console.error("Route error boundary caught error:", error);
   }, [error]);
+
   return (
-    <section className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center px-6 py-20">
-      <div className="max-w-md">
-        <p className="text-xs font-medium uppercase tracking-[0.14em] text-[var(--muted)]">Error</p>
-        <h1 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
+    <section className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center px-6 py-20 text-center">
+      <div className="w-full max-w-md rounded-3xl border border-[#FDC7C7] bg-[#FFE7E7] p-8">
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#991B1B]">
           Something went wrong
+        </p>
+        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[#171717]">
+          Unable to load this page
         </h1>
-        <p className="mt-2 text-sm leading-relaxed text-zinc-600">
+        <p className="mt-2 text-sm leading-relaxed text-[#57534E]">
           An unexpected error occurred while rendering this view.
         </p>
-        <div className="mt-6">
-          <button
-            type="button"
-            onClick={reset}
-            className="inline-flex cursor-pointer items-center rounded-md bg-zinc-950 px-4 py-2 text-sm font-medium text-zinc-50 transition-colors hover:bg-zinc-800"
-          >
+        <div className="mt-6 flex justify-center">
+          <Button variant="primary" onClick={reset}>
             Try again
-          </button>
+          </Button>
         </div>
       </div>
     </section>

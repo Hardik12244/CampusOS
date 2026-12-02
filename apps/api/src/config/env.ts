@@ -34,13 +34,87 @@ const originsSchema = z
   )
   .pipe(z.array(z.url()).min(1, "WEB_URL must contain at least one valid URL"));
 
-const envSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-  LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
-  WEB_URL: originsSchema,
-  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
-});
+const optionalString = z.string().trim().optional();
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+    LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
+    WEB_URL: originsSchema,
+    APP_URL: z.url().optional(),
+    API_PUBLIC_URL: z.url().default("http://localhost:4000"),
+    DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+
+    SESSION_COOKIE_NAME: z.string().min(1).default("campusos_session"),
+    COOKIE_SAME_SITE: z.enum(["lax", "strict", "none"]).default("lax"),
+    SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(14),
+    EMAIL_VERIFICATION_TTL_HOURS: z.coerce.number().int().min(1).max(72).default(24),
+    PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(5).max(180).default(30),
+
+    EMAIL_PROVIDER: z.enum(["development", "resend"]).default("development"),
+    EMAIL_FROM: z.string().min(1).default("CampusOS <onboarding@campusos.local>"),
+    RESEND_API_KEY: optionalString,
+
+    STORAGE_PROVIDER: z.enum(["local", "s3"]).default("local"),
+    ALLOW_LOCAL_STORAGE_IN_PROD: z
+      .enum(["true", "false"])
+      .optional()
+      .transform((value) => value === "true"),
+    AVATAR_MAX_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1024)
+      .max(10 * 1024 * 1024)
+      .default(2 * 1024 * 1024),
+    S3_ENDPOINT: optionalString,
+    S3_REGION: optionalString,
+    S3_BUCKET: optionalString,
+    S3_ACCESS_KEY_ID: optionalString,
+    S3_SECRET_ACCESS_KEY: optionalString,
+    S3_PUBLIC_BASE_URL: optionalString,
+  })
+  .superRefine((data, ctx) => {
+    if (data.EMAIL_PROVIDER === "resend" && !data.RESEND_API_KEY) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["RESEND_API_KEY"],
+        message: "RESEND_API_KEY is required when EMAIL_PROVIDER=resend",
+      });
+    }
+
+    if (data.STORAGE_PROVIDER === "s3") {
+      const requiredS3Fields = [
+        "S3_REGION",
+        "S3_BUCKET",
+        "S3_ACCESS_KEY_ID",
+        "S3_SECRET_ACCESS_KEY",
+        "S3_PUBLIC_BASE_URL",
+      ] as const;
+      for (const field of requiredS3Fields) {
+        if (!data[field]) {
+          ctx.addIssue({
+            code: "custom",
+            path: [field],
+            message: `${field} is required when STORAGE_PROVIDER=s3`,
+          });
+        }
+      }
+    }
+
+    if (
+      data.NODE_ENV === "production" &&
+      data.STORAGE_PROVIDER === "local" &&
+      !data.ALLOW_LOCAL_STORAGE_IN_PROD
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["STORAGE_PROVIDER"],
+        message:
+          "Local filesystem storage cannot be used in production; configure STORAGE_PROVIDER=s3",
+      });
+    }
+  });
 
 const parsed = envSchema.safeParse(process.env);
 
@@ -51,10 +125,32 @@ if (!parsed.success) {
   throw new Error(`Invalid backend environment configuration:\n${details}`);
 }
 
+const primaryWebOrigin = parsed.data.WEB_URL[0] ?? "http://localhost:3000";
+
 export const env = {
   nodeEnv: parsed.data.NODE_ENV,
   port: parsed.data.PORT,
   logLevel: parsed.data.LOG_LEVEL,
   allowedOrigins: parsed.data.WEB_URL,
+  appUrl: parsed.data.APP_URL ?? primaryWebOrigin,
+  apiPublicUrl: parsed.data.API_PUBLIC_URL.replace(/\/$/, ""),
   databaseUrl: parsed.data.DATABASE_URL,
+  sessionCookieName: parsed.data.SESSION_COOKIE_NAME,
+  cookieSameSite: parsed.data.COOKIE_SAME_SITE,
+  sessionTtlDays: parsed.data.SESSION_TTL_DAYS,
+  emailVerificationTtlHours: parsed.data.EMAIL_VERIFICATION_TTL_HOURS,
+  passwordResetTtlMinutes: parsed.data.PASSWORD_RESET_TTL_MINUTES,
+  emailProvider: parsed.data.EMAIL_PROVIDER,
+  emailFrom: parsed.data.EMAIL_FROM,
+  resendApiKey: parsed.data.RESEND_API_KEY,
+  storageProvider: parsed.data.STORAGE_PROVIDER,
+  avatarMaxBytes: parsed.data.AVATAR_MAX_BYTES,
+  s3: {
+    endpoint: parsed.data.S3_ENDPOINT,
+    region: parsed.data.S3_REGION ?? "",
+    bucket: parsed.data.S3_BUCKET ?? "",
+    accessKeyId: parsed.data.S3_ACCESS_KEY_ID ?? "",
+    secretAccessKey: parsed.data.S3_SECRET_ACCESS_KEY ?? "",
+    publicBaseUrl: (parsed.data.S3_PUBLIC_BASE_URL ?? "").replace(/\/$/, ""),
+  },
 } as const;

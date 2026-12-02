@@ -8,3 +8,4 @@ pnpm-lock.yaml
 packages/database/src/generated/
 *.tsbuildinfo
 next-env.d.ts
+apps/api/uploads/

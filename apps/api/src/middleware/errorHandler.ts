@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
+import { MulterError } from "multer";
 import { ZodError } from "zod";
 import { logger } from "../utils/logger.js";
 
@@ -43,6 +44,20 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
           path: issue.path.join("."),
           message: issue.message,
         })),
+      },
+    });
+    return;
+  }
+
+  if (err instanceof MulterError) {
+    const message =
+      err.code === "LIMIT_FILE_SIZE"
+        ? "Uploaded file exceeds the maximum allowed size"
+        : err.message;
+    res.status(400).json({
+      error: {
+        code: err.code === "LIMIT_FILE_SIZE" ? "IMAGE_TOO_LARGE" : "UPLOAD_ERROR",
+        message,
       },
     });
     return;

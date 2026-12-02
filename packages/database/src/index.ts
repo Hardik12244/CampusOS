@@ -50,4 +50,21 @@ export async function disconnectDatabase(): Promise<void> {
   }
 }
 
-export type { PrismaClient };
+export {
+  AccountStatus,
+  CollegeRole,
+  CollegeVerificationStatus,
+  PlatformRole,
+  Prisma,
+} from "./generated/prisma/client.js";
+export type {
+  College,
+  CollegeEmailDomain,
+  CollegeMembership,
+  EmailVerificationToken,
+  PasswordResetToken,
+  PrismaClient,
+  Profile,
+  Session,
+  User,
+} from "./generated/prisma/client.js";
