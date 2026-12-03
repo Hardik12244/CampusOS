@@ -11,8 +11,12 @@ import {
 
 export async function listCollegesController(req: Request, res: Response): Promise<void> {
   const query = listCollegesQuerySchema.parse(req.query);
-  const colleges = await listActiveColleges(query.q);
-  res.status(200).json({ colleges });
+  const result = await listActiveColleges({
+    search: query.search ?? query.q,
+    page: query.page,
+    limit: query.limit,
+  });
+  res.status(200).json(result);
 }
 
 export async function getCollegeController(req: Request, res: Response): Promise<void> {

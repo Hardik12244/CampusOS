@@ -10,11 +10,25 @@ export interface CollegeSummary {
   name: string;
   slug: string;
   shortName: string | null;
+  university?: string | null;
   city: string | null;
   state: string | null;
   logoUrl: string | null;
   description?: string | null;
   configuredEmailDomainsCount?: number;
+}
+
+export interface CollegesPagination {
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasMore: boolean;
+}
+
+export interface CollegesListResponse {
+  colleges: CollegeSummary[];
+  pagination?: CollegesPagination;
 }
 
 export interface MembershipItem {
@@ -109,6 +123,7 @@ export async function apiRequest<T>(
     method?: "GET" | "POST" | "PATCH" | "DELETE";
     body?: unknown;
     formData?: FormData;
+    signal?: AbortSignal;
   } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {
@@ -128,6 +143,7 @@ export async function apiRequest<T>(
     credentials: "include",
     headers,
     body,
+    signal: options.signal,
   });
 
   if (!response.ok) {

@@ -180,13 +180,97 @@ void describe("CampusOS Phase 2 Auth, Colleges, Profiles & Permissions", () => {
     await disconnectDatabase();
   });
 
-  void it("supports college search and rejects unauthenticated protected routes", async () => {
-    const searchRes = await apiFetch("/api/colleges?q=BPIT");
-    assert.equal(searchRes.status, 200);
-    const searchJson = (await searchRes.json()) as {
-      colleges: Array<{ id: string; slug: string }>;
+  void it("supports college search, university matching, pagination, and rejects unauthenticated protected routes", async () => {
+    // Backwards-compatible ?q= parameter
+    const qRes = await apiFetch("/api/colleges?q=BPIT");
+    assert.equal(qRes.status, 200);
+    const qJson = (await qRes.json()) as {
+      colleges: Array<{ id: string; slug: string; shortName: string | null }>;
+      pagination: {
+        total: number;
+        page: number;
+        limit: number;
+        totalPages: number;
+        hasMore: boolean;
+      };
     };
-    assert.ok(searchJson.colleges.some((c) => c.slug === "bpit"));
+    assert.ok(qJson.colleges.some((c) => c.slug === "bpit"));
+    assert.equal(qJson.colleges[0]?.slug, "bpit");
+
+    // Empty search returns seeded Delhi colleges without duplicates
+    const allRes = await apiFetch("/api/colleges?limit=50");
+    assert.equal(allRes.status, 200);
+    const allJson = (await allRes.json()) as {
+      colleges: Array<{ id: string; slug: string; name: string; university?: string | null }>;
+      pagination: {
+        total: number;
+        page: number;
+        limit: number;
+        totalPages: number;
+        hasMore: boolean;
+      };
+    };
+    assert.ok(
+      allJson.colleges.length >= 22,
+      `Expected >= 22 seeded colleges, got ${allJson.colleges.length}`,
+    );
+    const uniqueIds = new Set(allJson.colleges.map((c) => c.id));
+    assert.equal(uniqueIds.size, allJson.colleges.length);
+
+    // Search by short names (BPIT, DTU, NSUT, MAIT)
+    for (const [term, expectedSlug] of [
+      ["BPIT", "bpit"],
+      ["DTU", "dtu"],
+      ["NSUT", "nsut"],
+      ["MAIT", "mait"],
+    ] as const) {
+      const res = await apiFetch(`/api/colleges?search=${encodeURIComponent(term)}`);
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { colleges: Array<{ slug: string }> };
+      assert.equal(
+        body.colleges[0]?.slug,
+        expectedSlug,
+        `Expected ${expectedSlug} first for ${term}`,
+      );
+    }
+
+    // Case-insensitive partial & city/university search
+    const delhiRes = await apiFetch("/api/colleges?search=delhi&limit=50");
+    assert.equal(delhiRes.status, 200);
+    const delhiJson = (await delhiRes.json()) as { colleges: Array<{ slug: string }> };
+    const delhiSlugs = new Set(delhiJson.colleges.map((c) => c.slug));
+    for (const slug of ["bpit", "dtu", "nsut", "iiit-delhi", "du", "srcc"]) {
+      assert.ok(delhiSlugs.has(slug), `Expected ${slug} in Delhi search results`);
+    }
+
+    const ipuRes = await apiFetch("/api/colleges?search=ipu");
+    assert.equal(ipuRes.status, 200);
+    const ipuJson = (await ipuRes.json()) as { colleges: Array<{ slug: string }> };
+    const ipuSlugs = new Set(ipuJson.colleges.map((c) => c.slug));
+    assert.ok(ipuSlugs.has("bpit"));
+    assert.ok(ipuSlugs.has("mait"));
+
+    // Pagination
+    const page1Res = await apiFetch("/api/colleges?limit=5&page=1");
+    const page2Res = await apiFetch("/api/colleges?limit=5&page=2");
+    assert.equal(page1Res.status, 200);
+    assert.equal(page2Res.status, 200);
+    const page1 = (await page1Res.json()) as {
+      colleges: Array<{ id: string }>;
+      pagination: { hasMore: boolean; page: number; limit: number };
+    };
+    const page2 = (await page2Res.json()) as {
+      colleges: Array<{ id: string }>;
+      pagination: { page: number; limit: number };
+    };
+    assert.equal(page1.colleges.length, 5);
+    assert.equal(page2.colleges.length, 5);
+    assert.equal(page1.pagination.hasMore, true);
+    const p1Ids = new Set(page1.colleges.map((c) => c.id));
+    assert.ok(
+      page2.colleges.every((c) => !p1Ids.has(c.id)),
+      "Paginated pages must not overlap",
+    );
 
     const meRes = await apiFetch("/api/auth/me");
     assert.equal(meRes.status, 401);

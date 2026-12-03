@@ -77,6 +77,7 @@ model College {
   name        String
   slug        String   @unique
   shortName   String?
+  university  String?
   city        String?
   state       String?
   logoUrl     String?
@@ -89,6 +90,10 @@ model College {
   emailDomains CollegeEmailDomain[]
 
   @@index([isActive, name])
+  @@index([isActive, shortName])
+  @@index([isActive, university])
+  @@index([isActive, city])
+  @@index([isActive, state])
   @@map("colleges")
 }
 
