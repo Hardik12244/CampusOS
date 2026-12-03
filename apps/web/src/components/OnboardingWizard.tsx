@@ -440,7 +440,11 @@ export function OnboardingWizard({ initialAuth }: { initialAuth: AuthSessionData
                 </div>
               </div>
 
-              <CollegeSelector selectedCollegeId={selectedCollegeId} onSelect={handleCollegePick} />
+              <CollegeSelector
+                selectedCollegeId={selectedCollegeId}
+                onSelect={handleCollegePick}
+                onClear={() => setSelectedCollegeId("")}
+              />
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <FormField id="onboard-course" label="Course" optional>

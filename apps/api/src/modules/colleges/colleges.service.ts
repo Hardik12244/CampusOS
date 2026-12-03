@@ -1,71 +1,167 @@
-import { CollegeRole, CollegeVerificationStatus, getPrismaClient } from "@campus-os/database";
+import {
+  CollegeRole,
+  CollegeVerificationStatus,
+  type Prisma,
+  getPrismaClient,
+} from "@campus-os/database";
 import { AppError } from "../../middleware/errorHandler.js";
+import { logger } from "../../utils/logger.js";
 
-export async function listActiveColleges(query?: string) {
+export interface ListActiveCollegesParams {
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
+const COLLEGE_LIST_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  shortName: true,
+  university: true,
+  city: true,
+  state: true,
+  logoUrl: true,
+  description: true,
+  emailDomains: {
+    where: { isActive: true },
+    select: { domain: true },
+  },
+} satisfies Prisma.CollegeSelect;
+
+type SelectedCollegeRow = Prisma.CollegeGetPayload<{ select: typeof COLLEGE_LIST_SELECT }>;
+
+function scoreCollegeMatch(college: SelectedCollegeRow, normalizedSearch: string): number {
+  const query = normalizedSearch.toLowerCase();
+  const shortName = (college.shortName ?? "").toLowerCase();
+  const slug = college.slug.toLowerCase();
+  const name = college.name.toLowerCase();
+  const university = (college.university ?? "").toLowerCase();
+  const city = (college.city ?? "").toLowerCase();
+
+  if (shortName === query || slug === query) return 0;
+  if (shortName.startsWith(query) || slug.startsWith(query)) return 1;
+  if (name === query) return 2;
+  if (name.startsWith(query)) return 3;
+  if (shortName.includes(query)) return 4;
+  if (name.includes(query)) return 5;
+  if (university.includes(query)) return 6;
+  if (city.includes(query)) return 7;
+  return 8;
+}
+
+export async function listActiveColleges(params: ListActiveCollegesParams = {}) {
   const prisma = getPrismaClient();
-  const q = query?.trim();
+  const page = params.page ?? 1;
+  const limit = params.limit ?? 25;
+  const normalizedSearch = params.search?.trim().replace(/\s+/g, " ") ?? "";
+  const tokens = normalizedSearch
+    ? normalizedSearch
+        .split(" ")
+        .map((token) => token.trim())
+        .filter(Boolean)
+        .slice(0, 5)
+    : [];
 
-  const colleges = await prisma.college.findMany({
-    where: {
-      isActive: true,
-      ...(q
-        ? {
+  const where: Prisma.CollegeWhereInput = {
+    isActive: true,
+    ...(tokens.length > 0
+      ? {
+          AND: tokens.map((token) => ({
             OR: [
-              { name: { contains: q, mode: "insensitive" } },
-              { shortName: { contains: q, mode: "insensitive" } },
-              { city: { contains: q, mode: "insensitive" } },
+              { name: { contains: token, mode: "insensitive" } },
+              { shortName: { contains: token, mode: "insensitive" } },
+              { university: { contains: token, mode: "insensitive" } },
+              { city: { contains: token, mode: "insensitive" } },
+              { state: { contains: token, mode: "insensitive" } },
+              { slug: { contains: token, mode: "insensitive" } },
             ],
-          }
-        : {}),
-    },
-    orderBy: [{ name: "asc" }],
-    select: {
-      id: true,
-      name: true,
-      slug: true,
-      shortName: true,
-      city: true,
-      state: true,
-      logoUrl: true,
-      description: true,
-      emailDomains: {
-        where: { isActive: true },
-        select: { domain: true },
-      },
-    },
-  });
+          })),
+        }
+      : {}),
+  };
 
-  return colleges.map((college) => ({
-    id: college.id,
-    name: college.name,
-    slug: college.slug,
-    shortName: college.shortName,
-    city: college.city,
-    state: college.state,
-    logoUrl: college.logoUrl,
-    description: college.description,
-    configuredEmailDomainsCount: college.emailDomains.length,
-  }));
+  try {
+    const total = await prisma.college.count({ where });
+    const offset = (page - 1) * limit;
+
+    let rows: SelectedCollegeRow[];
+    if (tokens.length > 0 && total <= 200) {
+      const matched = await prisma.college.findMany({
+        where,
+        orderBy: [{ name: "asc" }],
+        take: 200,
+        select: COLLEGE_LIST_SELECT,
+      });
+
+      matched.sort((a, b) => {
+        const diff =
+          scoreCollegeMatch(a, normalizedSearch) - scoreCollegeMatch(b, normalizedSearch);
+        return diff !== 0 ? diff : a.name.localeCompare(b.name);
+      });
+
+      rows = matched.slice(offset, offset + limit);
+    } else {
+      rows = await prisma.college.findMany({
+        where,
+        orderBy: [{ name: "asc" }],
+        skip: offset,
+        take: limit,
+        select: COLLEGE_LIST_SELECT,
+      });
+    }
+
+    const seenIds = new Set<string>();
+    const colleges = [];
+    for (const college of rows) {
+      if (seenIds.has(college.id)) {
+        continue;
+      }
+      seenIds.add(college.id);
+      colleges.push({
+        id: college.id,
+        name: college.name,
+        slug: college.slug,
+        shortName: college.shortName,
+        university: college.university,
+        city: college.city,
+        state: college.state,
+        logoUrl: college.logoUrl,
+        description: college.description,
+        configuredEmailDomainsCount: college.emailDomains.length,
+      });
+    }
+
+    return {
+      colleges,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+        hasMore: offset + colleges.length < total,
+      },
+    };
+  } catch (error) {
+    logger.error("Failed to fetch colleges from database", {
+      search: normalizedSearch || undefined,
+      page,
+      limit,
+      message: error instanceof Error ? error.message : "Unknown database error",
+    });
+    throw new AppError(
+      503,
+      "COLLEGES_UNAVAILABLE",
+      "Unable to load colleges right now. Please try again.",
+    );
+  }
 }
 
 export async function getCollegeBySlug(slug: string) {
   const prisma = getPrismaClient();
   const college = await prisma.college.findFirst({
     where: { slug: slug.trim().toLowerCase(), isActive: true },
-    select: {
-      id: true,
-      name: true,
-      slug: true,
-      shortName: true,
-      city: true,
-      state: true,
-      logoUrl: true,
-      description: true,
-      emailDomains: {
-        where: { isActive: true },
-        select: { domain: true },
-      },
-    },
+    select: COLLEGE_LIST_SELECT,
   });
 
   if (!college) {
@@ -77,6 +173,7 @@ export async function getCollegeBySlug(slug: string) {
     name: college.name,
     slug: college.slug,
     shortName: college.shortName,
+    university: college.university,
     city: college.city,
     state: college.state,
     logoUrl: college.logoUrl,
@@ -146,6 +243,7 @@ export async function getUserCollegeMemberships(userId: string) {
       name: membership.college.name,
       slug: membership.college.slug,
       shortName: membership.college.shortName,
+      university: membership.college.university,
       city: membership.college.city,
       state: membership.college.state,
       logoUrl: membership.college.logoUrl,
@@ -197,6 +295,7 @@ export async function selectCollegeMembership(params: {
         name: existing.college.name,
         slug: existing.college.slug,
         shortName: existing.college.shortName,
+        university: existing.college.university,
         city: existing.college.city,
         state: existing.college.state,
         logoUrl: existing.college.logoUrl,
@@ -235,6 +334,7 @@ export async function selectCollegeMembership(params: {
       name: created.college.name,
       slug: created.college.slug,
       shortName: created.college.shortName,
+      university: created.college.university,
       city: created.college.city,
       state: created.college.state,
       logoUrl: created.college.logoUrl,

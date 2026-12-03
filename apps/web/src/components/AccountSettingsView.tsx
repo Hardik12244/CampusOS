@@ -391,6 +391,7 @@ export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionD
           <CollegeSelector
             selectedCollegeId={pickedCollege?.id ?? ""}
             onSelect={setPickedCollege}
+            onClear={() => setPickedCollege(null)}
             label="Available colleges"
           />
           <div className="flex justify-end gap-2">

@@ -42,6 +42,7 @@ export interface SanitizedMembership {
     name: string;
     slug: string;
     shortName: string | null;
+    university: string | null;
     city: string | null;
     state: string | null;
     logoUrl: string | null;
@@ -114,6 +115,7 @@ export function sanitizeAuthPayload(input: {
         name: membership.college.name,
         slug: membership.college.slug,
         shortName: membership.college.shortName,
+        university: membership.college.university,
         city: membership.college.city,
         state: membership.college.state,
         logoUrl: membership.college.logoUrl,

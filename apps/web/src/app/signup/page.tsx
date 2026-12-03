@@ -192,6 +192,7 @@ export default function SignupPage() {
               <CollegeSelector
                 selectedCollegeId={selectedCollege?.id ?? ""}
                 onSelect={setSelectedCollege}
+                onClear={() => setSelectedCollege(null)}
               />
             </div>
 
