@@ -152,6 +152,7 @@ export const browseAssignmentsQuerySchema = z
     status: z
       .enum([
         AssignmentRequestStatus.OPEN,
+        AssignmentRequestStatus.AWARDED,
         AssignmentRequestStatus.CLOSED,
         AssignmentRequestStatus.CANCELLED,
       ])
@@ -179,6 +180,7 @@ export const myAssignmentsQuerySchema = z.object({
     .enum([
       "ALL",
       AssignmentRequestStatus.OPEN,
+      AssignmentRequestStatus.AWARDED,
       AssignmentRequestStatus.CLOSED,
       AssignmentRequestStatus.CANCELLED,
     ])

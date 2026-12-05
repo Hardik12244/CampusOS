@@ -1,5 +1,10 @@
 import { cookies } from "next/headers";
-import type { AssignmentRequestItem, AuthSessionData, PublicStudentProfile } from "./api";
+import type {
+  AssignmentRequestItem,
+  AuthSessionData,
+  JobAgreementItem,
+  PublicStudentProfile,
+} from "./api";
 import { publicEnv } from "./env";
 
 function getServerApiBase(): string {
@@ -119,5 +124,45 @@ export async function getServerAssignmentRequest(
     return { request: data.request, unauthorized: false, forbidden: false };
   } catch {
     return { request: null, unauthorized: false, forbidden: false };
+  }
+}
+
+export async function getServerAgreement(
+  agreementId: string,
+): Promise<{ agreement: JobAgreementItem | null; unauthorized: boolean }> {
+  try {
+    const cookieStore = await cookies();
+    const cookieHeader = cookieStore
+      .getAll()
+      .map((c) => `${c.name}=${c.value}`)
+      .join("; ");
+
+    if (!cookieHeader) {
+      return { agreement: null, unauthorized: true };
+    }
+
+    const response = await fetch(
+      `${getServerApiBase()}/api/agreements/${encodeURIComponent(agreementId)}`,
+      {
+        method: "GET",
+        headers: {
+          Cookie: cookieHeader,
+          "X-CampusOS-Request": "1",
+        },
+        cache: "no-store",
+      },
+    );
+
+    if (response.status === 401) {
+      return { agreement: null, unauthorized: true };
+    }
+    if (!response.ok) {
+      return { agreement: null, unauthorized: false };
+    }
+
+    const data = (await response.json()) as { agreement: JobAgreementItem };
+    return { agreement: data.agreement, unauthorized: false };
+  } catch {
+    return { agreement: null, unauthorized: false };
   }
 }

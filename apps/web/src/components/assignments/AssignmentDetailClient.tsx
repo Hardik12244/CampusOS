@@ -27,6 +27,15 @@ export function AssignmentDetailClient({ request }: { request: AssignmentRequest
     return null;
   }
 
+  if (status === "AWARDED") {
+    return (
+      <p className="flex items-center gap-1.5 text-xs font-medium text-[#2F5200]">
+        <Lock className="h-3.5 w-3.5" />
+        This request is awarded with an active agreement and can no longer be edited or deleted.
+      </p>
+    );
+  }
+
   async function handleStatusChange(nextStatus: AssignmentRequestStatus) {
     setUpdatingStatus(true);
     try {

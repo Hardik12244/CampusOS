@@ -390,6 +390,7 @@ export function MarketplaceBrowser({ initialAuth }: { initialAuth: AuthSessionDa
                   }}
                 >
                   <option value="OPEN">Open requests</option>
+                  <option value="AWARDED">Awarded requests</option>
                   <option value="CLOSED">Closed requests</option>
                   <option value="CANCELLED">Cancelled requests</option>
                 </Select>

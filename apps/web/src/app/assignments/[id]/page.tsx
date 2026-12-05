@@ -10,9 +10,12 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { AgreementSummaryCard } from "@/components/assignments/AgreementSummaryCard";
 import { AssignmentDetailClient } from "@/components/assignments/AssignmentDetailClient";
 import { AttachmentList } from "@/components/assignments/AttachmentList";
 import { LocalDateTime } from "@/components/assignments/LocalDateTime";
+import { ProviderBidSection } from "@/components/assignments/ProviderBidSection";
+import { ReceivedProposalsSection } from "@/components/assignments/ReceivedProposalsSection";
 import { StatusBadge } from "@/components/assignments/StatusBadge";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
@@ -140,6 +143,14 @@ export default async function AssignmentDetailPage({ params }: AssignmentDetailP
 
         <div className="grid gap-6 lg:grid-cols-12">
           <div className="space-y-6 lg:col-span-8">
+            {request.status === "AWARDED" && request.agreement && (
+              <AgreementSummaryCard
+                agreement={request.agreement}
+                requestTitle={request.title}
+                viewerRole={request.isOwner ? "REQUESTER" : "PROVIDER"}
+              />
+            )}
+
             <Card padding="lg" className="space-y-4">
               <h2 className="text-lg font-semibold text-[#171717]">Request Details</h2>
               <div className="whitespace-pre-wrap text-sm leading-relaxed text-[#292524]">
@@ -168,6 +179,16 @@ export default async function AssignmentDetailPage({ params }: AssignmentDetailP
               </div>
               <AttachmentList requestId={request.id} attachments={request.attachments} />
             </Card>
+
+            {request.isOwner ? (
+              <ReceivedProposalsSection request={request} />
+            ) : (
+              !(
+                request.status === "AWARDED" &&
+                request.isSelectedProvider &&
+                request.agreement
+              ) && <ProviderBidSection request={request} />
+            )}
           </div>
 
           <div className="space-y-6 lg:col-span-4">

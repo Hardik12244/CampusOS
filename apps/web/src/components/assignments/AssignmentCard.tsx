@@ -1,4 +1,4 @@
-import { CalendarClock, Paperclip } from "lucide-react";
+import { CalendarClock, MessageSquare, Paperclip } from "lucide-react";
 import Link from "next/link";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
@@ -67,6 +67,15 @@ export function AssignmentCard({ request }: { request: AssignmentRequestItem }) 
                 <Paperclip className="h-3.5 w-3.5 text-[#57534E]" />
                 <span>
                   {request.attachmentCount} {request.attachmentCount === 1 ? "file" : "files"}
+                </span>
+              </div>
+            )}
+
+            {request.proposalCount > 0 && (
+              <div className="inline-flex items-center gap-1 rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] px-2.5 py-1.5 text-xs font-medium text-[#44403C]">
+                <MessageSquare className="h-3.5 w-3.5 text-[#57534E]" />
+                <span>
+                  {request.proposalCount} {request.proposalCount === 1 ? "bid" : "bids"}
                 </span>
               </div>
             )}

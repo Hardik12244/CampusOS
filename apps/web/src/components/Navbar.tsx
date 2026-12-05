@@ -4,6 +4,7 @@ import {
   BriefcaseBusiness,
   ChevronDown,
   ClipboardList,
+  Gavel,
   LogOut,
   Settings,
   ShieldCheck,
@@ -94,6 +95,19 @@ export function Navbar() {
             </Link>
           )}
 
+          {auth && (
+            <Link
+              href="/my-bids"
+              className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                pathname.startsWith("/my-bids") || pathname.startsWith("/agreements")
+                  ? "bg-[#C8F36A] text-[#171717]"
+                  : "text-[#57534E] hover:bg-[#F4F3EF] hover:text-[#171717]"
+              }`}
+            >
+              My Bids
+            </Link>
+          )}
+
           {auth && username && (
             <Link
               href={`/profile/${username}`}
@@ -180,6 +194,15 @@ export function Navbar() {
                     >
                       <ClipboardList className="h-4 w-4 text-[#57534E]" />
                       My Requests
+                    </Link>
+
+                    <Link
+                      href="/my-bids"
+                      role="menuitem"
+                      className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF] sm:hidden"
+                    >
+                      <Gavel className="h-4 w-4 text-[#57534E]" />
+                      My Bids & Agreements
                     </Link>
 
                     {username && (

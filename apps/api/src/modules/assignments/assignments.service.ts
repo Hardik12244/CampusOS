@@ -1,5 +1,10 @@
 import crypto from "node:crypto";
-import { AssignmentRequestStatus, type Prisma, getPrismaClient } from "@campus-os/database";
+import {
+  AssignmentRequestStatus,
+  BidStatus,
+  type Prisma,
+  getPrismaClient,
+} from "@campus-os/database";
 import { env } from "../../config/env.js";
 import { hasCollegeAccess, type AuthContext } from "../../middleware/auth.js";
 import { AppError } from "../../middleware/errorHandler.js";
@@ -29,10 +34,27 @@ const ASSIGNMENT_REQUEST_SELECT = {
   deadline: true,
   status: true,
   requesterId: true,
+  selectedProviderId: true,
+  awardedAt: true,
   collegeId: true,
   createdAt: true,
   updatedAt: true,
   requester: {
+    select: {
+      id: true,
+      profile: {
+        select: {
+          fullName: true,
+          username: true,
+          profileImageUrl: true,
+          course: true,
+          branch: true,
+          graduationYear: true,
+        },
+      },
+    },
+  },
+  selectedProvider: {
     select: {
       id: true,
       profile: {
@@ -67,6 +89,29 @@ const ASSIGNMENT_REQUEST_SELECT = {
       createdAt: true,
     },
   },
+  _count: {
+    select: {
+      bids: {
+        where: {
+          status: { not: BidStatus.WITHDRAWN },
+        },
+      },
+    },
+  },
+  agreement: {
+    select: {
+      id: true,
+      assignmentRequestId: true,
+      acceptedBidId: true,
+      requesterId: true,
+      providerId: true,
+      agreedPricePaise: true,
+      agreedDeadline: true,
+      status: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  },
 } satisfies Prisma.AssignmentRequestSelect;
 
 type AssignmentRow = Prisma.AssignmentRequestGetPayload<{
@@ -79,7 +124,44 @@ export interface UploadedFileInput {
   mimetype: string;
 }
 
+function formatPublicStudentSummary(
+  profile: {
+    fullName: string;
+    username: string;
+    profileImageUrl: string | null;
+    course: string | null;
+    branch: string | null;
+    graduationYear: number | null;
+  } | null,
+) {
+  return profile
+    ? {
+        fullName: profile.fullName,
+        username: profile.username,
+        profileImageUrl: profile.profileImageUrl,
+        course: profile.course,
+        branch: profile.branch,
+        graduationYear: profile.graduationYear,
+      }
+    : {
+        fullName: "CampusOS Student",
+        username: "student",
+        profileImageUrl: null,
+        course: null,
+        branch: null,
+        graduationYear: null,
+      };
+}
+
 function serializeAssignmentRequest(row: AssignmentRow, currentUserId: string) {
+  const isOwner = row.requesterId === currentUserId;
+  const isSelectedProvider = row.selectedProviderId === currentUserId;
+  const canSeePrivateAgreement = isOwner || isSelectedProvider;
+  const requester = formatPublicStudentSummary(row.requester.profile);
+  const selectedProvider = row.selectedProvider
+    ? formatPublicStudentSummary(row.selectedProvider.profile)
+    : null;
+
   return {
     id: row.id,
     title: row.title,
@@ -90,30 +172,26 @@ function serializeAssignmentRequest(row: AssignmentRow, currentUserId: string) {
     isBudgetFlexible: row.isBudgetFlexible,
     deadline: row.deadline,
     status: row.status,
+    awardedAt: row.awardedAt,
     collegeId: row.collegeId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
-    isOwner: row.requesterId === currentUserId,
-    requester: row.requester.profile
-      ? {
-          fullName: row.requester.profile.fullName,
-          username: row.requester.profile.username,
-          profileImageUrl: row.requester.profile.profileImageUrl,
-          course: row.requester.profile.course,
-          branch: row.requester.profile.branch,
-          graduationYear: row.requester.profile.graduationYear,
-        }
-      : {
-          fullName: "CampusOS Student",
-          username: "student",
-          profileImageUrl: null,
-          course: null,
-          branch: null,
-          graduationYear: null,
-        },
+    isOwner,
+    isSelectedProvider,
+    requester,
+    selectedProvider,
     college: row.college,
     attachments: row.attachments,
     attachmentCount: row.attachments.length,
+    proposalCount: row._count.bids,
+    agreement:
+      canSeePrivateAgreement && row.agreement
+        ? {
+            ...row.agreement,
+            requester,
+            provider: selectedProvider ?? formatPublicStudentSummary(null),
+          }
+        : null,
   };
 }
 
@@ -323,6 +401,7 @@ export async function getMyAssignmentRequests(params: {
         ? {
             in: [
               AssignmentRequestStatus.OPEN,
+              AssignmentRequestStatus.AWARDED,
               AssignmentRequestStatus.CLOSED,
               AssignmentRequestStatus.CANCELLED,
             ],
@@ -368,7 +447,36 @@ export async function getAssignmentRequestById(params: { requestId: string; auth
     throw new AppError(404, "REQUEST_NOT_FOUND", "Assignment request not found");
   }
 
-  return serializeAssignmentRequest(row, params.auth.user.id);
+  const serialized = serializeAssignmentRequest(row, params.auth.user.id);
+  const myBid =
+    row.requesterId === params.auth.user.id
+      ? null
+      : await prisma.bid.findFirst({
+          where: {
+            assignmentRequestId: row.id,
+            providerId: params.auth.user.id,
+          },
+          orderBy: [{ createdAt: "desc" }],
+          select: {
+            id: true,
+            assignmentRequestId: true,
+            providerId: true,
+            collegeId: true,
+            proposedPricePaise: true,
+            message: true,
+            status: true,
+            withdrawnAt: true,
+            rejectedAt: true,
+            acceptedAt: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        });
+
+  return {
+    ...serialized,
+    myBid,
+  };
 }
 
 function validateStatusTransition(
@@ -377,6 +485,17 @@ function validateStatusTransition(
 ): void {
   if (currentStatus === nextStatus) {
     return;
+  }
+
+  if (
+    currentStatus === AssignmentRequestStatus.AWARDED ||
+    nextStatus === AssignmentRequestStatus.AWARDED
+  ) {
+    throw new AppError(
+      409,
+      "REQUEST_ALREADY_AWARDED",
+      "Awarded requests cannot change status manually",
+    );
   }
 
   if (
@@ -419,6 +538,14 @@ export async function updateAssignmentRequest(params: {
 
   if (existing.requesterId !== params.auth.user.id) {
     throw new AppError(403, "FORBIDDEN", "Only the request owner can edit this assignment request");
+  }
+
+  if (existing.status === AssignmentRequestStatus.AWARDED) {
+    throw new AppError(
+      409,
+      "REQUEST_ALREADY_AWARDED",
+      "Awarded assignment requests cannot be edited once an agreement is active",
+    );
   }
 
   if (existing.status === AssignmentRequestStatus.CANCELLED) {
@@ -532,6 +659,14 @@ export async function deleteAssignmentRequest(params: { requestId: string; auth:
       403,
       "FORBIDDEN",
       "Only the request owner can delete this assignment request",
+    );
+  }
+
+  if (existing.status === AssignmentRequestStatus.AWARDED) {
+    throw new AppError(
+      409,
+      "REQUEST_ALREADY_AWARDED",
+      "Awarded assignment requests with an active agreement cannot be deleted",
     );
   }
 

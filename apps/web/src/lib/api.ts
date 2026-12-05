@@ -100,7 +100,11 @@ export type AssignmentCategory =
   | "TUTORING_SUBJECT_ASSISTANCE"
   | "OTHER";
 
-export type AssignmentRequestStatus = "OPEN" | "CLOSED" | "CANCELLED";
+export type AssignmentRequestStatus = "OPEN" | "AWARDED" | "CLOSED" | "CANCELLED";
+
+export type BidStatus = "PENDING" | "ACCEPTED" | "REJECTED" | "WITHDRAWN";
+
+export type JobAgreementStatus = "ACTIVE";
 
 export type AssignmentSortOption =
   "newest" | "oldest" | "budget_asc" | "budget_desc" | "deadline_asc";
@@ -115,13 +119,63 @@ export interface AssignmentAttachmentItem {
   createdAt: string;
 }
 
-export interface AssignmentRequesterInfo {
+export interface AssignmentStudentSummary {
   fullName: string;
   username: string;
   profileImageUrl: string | null;
+  bio?: string | null;
   course: string | null;
   branch: string | null;
   graduationYear: number | null;
+}
+
+export type AssignmentRequesterInfo = AssignmentStudentSummary;
+
+export interface BidItem {
+  id: string;
+  assignmentRequestId: string;
+  providerId: string;
+  collegeId: string;
+  proposedPricePaise: number;
+  message: string;
+  status: BidStatus;
+  withdrawnAt: string | null;
+  rejectedAt: string | null;
+  acceptedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  isOwner: boolean;
+  provider: AssignmentStudentSummary;
+}
+
+export interface MyBidSummaryItem {
+  id: string;
+  assignmentRequestId: string;
+  providerId: string;
+  collegeId: string;
+  proposedPricePaise: number;
+  message: string;
+  status: BidStatus;
+  withdrawnAt: string | null;
+  rejectedAt: string | null;
+  acceptedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RequestAgreementSummary {
+  id: string;
+  assignmentRequestId: string;
+  acceptedBidId: string;
+  requesterId: string;
+  providerId: string;
+  agreedPricePaise: number;
+  agreedDeadline: string;
+  status: JobAgreementStatus;
+  createdAt: string;
+  updatedAt: string;
+  requester: AssignmentStudentSummary;
+  provider: AssignmentStudentSummary;
 }
 
 export interface AssignmentRequestItem {
@@ -134,11 +188,14 @@ export interface AssignmentRequestItem {
   isBudgetFlexible: boolean;
   deadline: string;
   status: AssignmentRequestStatus;
+  awardedAt: string | null;
   collegeId: string;
   createdAt: string;
   updatedAt: string;
   isOwner: boolean;
-  requester: AssignmentRequesterInfo;
+  isSelectedProvider?: boolean;
+  requester: AssignmentStudentSummary;
+  selectedProvider: AssignmentStudentSummary | null;
   college: {
     id: string;
     name: string;
@@ -149,6 +206,100 @@ export interface AssignmentRequestItem {
   };
   attachments: AssignmentAttachmentItem[];
   attachmentCount: number;
+  proposalCount: number;
+  agreement: RequestAgreementSummary | null;
+  myBid?: MyBidSummaryItem | null;
+}
+
+export interface BidsListSummary {
+  pendingCount: number;
+  acceptedCount: number;
+  rejectedCount: number;
+  withdrawnCount: number;
+  activeProposalCount: number;
+  totalReceivedEver: number;
+}
+
+export interface BidsListResponse {
+  bids: BidItem[];
+  summary: BidsListSummary;
+  pagination: AssignmentsPagination;
+}
+
+export interface MyBidItem extends BidItem {
+  assignmentRequest: {
+    id: string;
+    title: string;
+    category: AssignmentCategory;
+    budgetPaise: number;
+    isBudgetFlexible: boolean;
+    deadline: string;
+    status: AssignmentRequestStatus;
+    awardedAt: string | null;
+    collegeId: string;
+    college: {
+      id: string;
+      name: string;
+      slug: string;
+      shortName: string | null;
+    };
+    requester: AssignmentStudentSummary;
+  };
+  agreement: {
+    id: string;
+    agreedPricePaise: number;
+    agreedDeadline: string;
+    status: JobAgreementStatus;
+    createdAt: string;
+  } | null;
+}
+
+export interface MyBidsListResponse {
+  bids: MyBidItem[];
+  pagination: AssignmentsPagination;
+}
+
+export interface JobAgreementItem {
+  id: string;
+  assignmentRequestId: string;
+  acceptedBidId: string;
+  requesterId: string;
+  providerId: string;
+  collegeId: string;
+  agreedPricePaise: number;
+  agreedDeadline: string;
+  status: JobAgreementStatus;
+  createdAt: string;
+  updatedAt: string;
+  viewerRole: "REQUESTER" | "PROVIDER";
+  assignmentRequest: {
+    id: string;
+    title: string;
+    category: AssignmentCategory;
+    budgetPaise: number;
+    deadline: string;
+    status: AssignmentRequestStatus;
+    college: {
+      id: string;
+      name: string;
+      slug: string;
+      shortName: string | null;
+    };
+  };
+  acceptedBid: {
+    id: string;
+    proposedPricePaise: number;
+    message: string;
+    acceptedAt: string | null;
+    createdAt: string;
+  };
+  requester: AssignmentStudentSummary;
+  provider: AssignmentStudentSummary;
+}
+
+export interface AgreementsListResponse {
+  agreements: JobAgreementItem[];
+  pagination: AssignmentsPagination;
 }
 
 export interface AssignmentsPagination {

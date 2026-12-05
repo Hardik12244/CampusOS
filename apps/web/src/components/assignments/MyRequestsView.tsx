@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   ArrowRight,
   CalendarClock,
+  CheckCircle2,
+  MessageSquare,
   Paperclip,
   Pencil,
   Plus,
@@ -118,6 +120,7 @@ export function MyRequestsView({ initialAuth }: { initialAuth: AuthSessionData }
   const tabs: Array<{ value: StatusFilter; label: string }> = [
     { value: "ALL", label: "All" },
     { value: "OPEN", label: "Open" },
+    { value: "AWARDED", label: "Awarded" },
     { value: "CLOSED", label: "Closed" },
     { value: "CANCELLED", label: "Cancelled" },
   ];
@@ -250,17 +253,37 @@ export function MyRequestsView({ initialAuth }: { initialAuth: AuthSessionData }
                             {item.attachmentCount} files
                           </span>
                         )}
+                        <span className="inline-flex items-center gap-1 font-medium text-[#171717]">
+                          <MessageSquare className="h-3.5 w-3.5 text-[#57534E]" />
+                          {item.proposalCount} {item.proposalCount === 1 ? "proposal" : "proposals"}
+                        </span>
                       </div>
+
+                      {item.status === "AWARDED" && item.selectedProvider && (
+                        <p className="flex items-center gap-1.5 text-xs font-medium text-[#2F5200]">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Selected provider: {item.selectedProvider.fullName} (@
+                          {item.selectedProvider.username})
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {item.agreement && (
+                        <Link
+                          href={`/agreements/${item.agreement.id}`}
+                          className="inline-flex h-9 items-center rounded-full border border-[#b4df56] bg-[#C8F36A] px-3.5 text-xs font-semibold text-[#171717] hover:bg-[#B9E855]"
+                        >
+                          Agreement
+                        </Link>
+                      )}
                       <Link
                         href={`/assignments/${item.id}`}
                         className="inline-flex h-9 items-center rounded-full border border-[#E7E5E0] bg-[#FAFAF8] px-3.5 text-xs font-medium text-[#171717] hover:bg-[#F4F3EF]"
                       >
-                        View
+                        {item.status === "OPEN" ? "Review bids" : "View"}
                       </Link>
-                      {item.status !== "CANCELLED" && (
+                      {item.status !== "CANCELLED" && item.status !== "AWARDED" && (
                         <Link
                           href={`/assignments/${item.id}/edit`}
                           className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#E7E5E0] bg-white px-3.5 text-xs font-medium text-[#171717] hover:bg-[#F4F3EF]"
@@ -269,10 +292,12 @@ export function MyRequestsView({ initialAuth }: { initialAuth: AuthSessionData }
                           Edit
                         </Link>
                       )}
-                      <Button variant="danger" size="sm" onClick={() => setDeleteTarget(item)}>
-                        <Trash2 className="h-3 w-3" />
-                        Delete
-                      </Button>
+                      {item.status !== "AWARDED" && (
+                        <Button variant="danger" size="sm" onClick={() => setDeleteTarget(item)}>
+                          <Trash2 className="h-3 w-3" />
+                          Delete
+                        </Button>
+                      )}
                     </div>
                   </div>
                 </Card>

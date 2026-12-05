@@ -25,7 +25,7 @@ export default async function EditAssignmentPage({ params }: EditAssignmentPageP
     notFound();
   }
 
-  if (!request.isOwner || request.status === "CANCELLED") {
+  if (!request.isOwner || request.status === "CANCELLED" || request.status === "AWARDED") {
     redirect(`/assignments/${id}`);
   }
 

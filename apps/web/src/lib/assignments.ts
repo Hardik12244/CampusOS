@@ -1,4 +1,9 @@
-import type { AssignmentCategory, AssignmentRequestStatus } from "./api";
+import type {
+  AssignmentCategory,
+  AssignmentRequestStatus,
+  BidStatus,
+  JobAgreementStatus,
+} from "./api";
 import type { BadgeTone } from "@/components/ui/Badge";
 import { publicEnv } from "./env";
 
@@ -66,9 +71,22 @@ export const CATEGORY_MAP: Record<AssignmentCategory, CategoryMeta> = Object.fro
 
 export const STATUS_META: Record<AssignmentRequestStatus, { label: string; tone: BadgeTone }> = {
   OPEN: { label: "Open", tone: "lime" },
+  AWARDED: { label: "Awarded", tone: "lavender" },
   CLOSED: { label: "Closed", tone: "butter" },
   CANCELLED: { label: "Cancelled", tone: "coral" },
 };
+
+export const BID_STATUS_META: Record<BidStatus, { label: string; tone: BadgeTone }> = {
+  PENDING: { label: "Pending review", tone: "butter" },
+  ACCEPTED: { label: "Accepted", tone: "lime" },
+  REJECTED: { label: "Not selected", tone: "coral" },
+  WITHDRAWN: { label: "Withdrawn", tone: "neutral" },
+};
+
+export const AGREEMENT_STATUS_META: Record<JobAgreementStatus, { label: string; tone: BadgeTone }> =
+  {
+    ACTIVE: { label: "Active agreement", tone: "lime" },
+  };
 
 export const SORT_OPTIONS = [
   { value: "newest", label: "Newest first" },

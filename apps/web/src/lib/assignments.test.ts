@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  AGREEMENT_STATUS_META,
   ASSIGNMENT_CATEGORIES,
+  BID_STATUS_META,
+  STATUS_META,
   formatFileSize,
   formatInrFromPaise,
   getAttachmentAccessUrl,
@@ -10,6 +13,13 @@ import {
 void describe("Assignment frontend helpers", () => {
   void it("exposes all 8 expected service categories", () => {
     assert.equal(ASSIGNMENT_CATEGORIES.length, 8);
+  });
+
+  void it("exposes request, bid, and agreement status metadata", () => {
+    assert.equal(STATUS_META.AWARDED.label, "Awarded");
+    assert.equal(BID_STATUS_META.PENDING.label, "Pending review");
+    assert.equal(BID_STATUS_META.ACCEPTED.label, "Accepted");
+    assert.equal(AGREEMENT_STATUS_META.ACTIVE.label, "Active agreement");
   });
 
   void it("formats INR paise amounts accurately", () => {

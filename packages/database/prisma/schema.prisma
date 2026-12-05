@@ -42,9 +42,21 @@ enum AssignmentCategory {
 
 enum AssignmentRequestStatus {
   OPEN
+  AWARDED
   CLOSED
   CANCELLED
   DELETED
+}
+
+enum BidStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+enum JobAgreementStatus {
+  ACTIVE
 }
 
 model User {
@@ -62,7 +74,11 @@ model User {
   sessions                Session[]
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens     PasswordResetToken[]
-  assignmentRequests      AssignmentRequest[]
+  assignmentRequests      AssignmentRequest[]     @relation("RequestedAssignments")
+  awardedRequests         AssignmentRequest[]     @relation("SelectedProviderRequests")
+  bids                    Bid[]                   @relation("ProviderBids")
+  requesterAgreements     JobAgreement[]          @relation("RequesterAgreements")
+  providerAgreements      JobAgreement[]          @relation("ProviderAgreements")
 
   @@index([accountStatus])
   @@map("users")
@@ -108,6 +124,8 @@ model College {
   memberships        CollegeMembership[]
   emailDomains       CollegeEmailDomain[]
   assignmentRequests AssignmentRequest[]
+  bids               Bid[]
+  agreements         JobAgreement[]
 
   @@index([isActive, name])
   @@index([isActive, shortName])
@@ -209,20 +227,26 @@ model AssignmentRequest {
   deadline               DateTime
   status                 AssignmentRequestStatus @default(OPEN)
   requesterId            String
+  selectedProviderId     String?
+  awardedAt              DateTime?
   collegeId              String
   createdAt              DateTime                @default(now())
   updatedAt              DateTime                @updatedAt
   deletedAt              DateTime?
 
-  requester   User                   @relation(fields: [requesterId], references: [id], onDelete: Cascade)
-  college     College                @relation(fields: [collegeId], references: [id], onDelete: Cascade)
-  attachments AssignmentAttachment[]
+  requester        User                   @relation("RequestedAssignments", fields: [requesterId], references: [id], onDelete: Cascade)
+  selectedProvider User?                  @relation("SelectedProviderRequests", fields: [selectedProviderId], references: [id], onDelete: SetNull)
+  college          College                @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  attachments      AssignmentAttachment[]
+  bids             Bid[]
+  agreement        JobAgreement?
 
   @@index([collegeId, status, createdAt])
   @@index([collegeId, status, category])
   @@index([collegeId, status, deadline])
   @@index([collegeId, status, budgetPaise])
   @@index([requesterId, status, createdAt])
+  @@index([selectedProviderId])
   @@map("assignment_requests")
 }
 
@@ -239,4 +263,54 @@ model AssignmentAttachment {
 
   @@index([requestId])
   @@map("assignment_attachments")
+}
+
+model Bid {
+  id                  String    @id @default(cuid())
+  assignmentRequestId String
+  providerId          String
+  collegeId           String
+  proposedPricePaise  Int
+  message             String
+  status              BidStatus @default(PENDING)
+  withdrawnAt         DateTime?
+  rejectedAt          DateTime?
+  acceptedAt          DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  assignmentRequest AssignmentRequest @relation(fields: [assignmentRequestId], references: [id], onDelete: Cascade)
+  provider          User              @relation("ProviderBids", fields: [providerId], references: [id], onDelete: Cascade)
+  college           College           @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  agreement         JobAgreement?
+
+  @@index([assignmentRequestId, status, createdAt])
+  @@index([providerId, status, createdAt])
+  @@index([collegeId, status])
+  @@map("bids")
+}
+
+model JobAgreement {
+  id                  String             @id @default(cuid())
+  assignmentRequestId String             @unique
+  acceptedBidId       String             @unique
+  requesterId         String
+  providerId          String
+  collegeId           String
+  agreedPricePaise    Int
+  agreedDeadline      DateTime
+  status              JobAgreementStatus @default(ACTIVE)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  assignmentRequest AssignmentRequest @relation(fields: [assignmentRequestId], references: [id], onDelete: Cascade)
+  acceptedBid       Bid               @relation(fields: [acceptedBidId], references: [id], onDelete: Cascade)
+  requester         User              @relation("RequesterAgreements", fields: [requesterId], references: [id], onDelete: Cascade)
+  provider          User              @relation("ProviderAgreements", fields: [providerId], references: [id], onDelete: Cascade)
+  college           College           @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+
+  @@index([requesterId, status, createdAt])
+  @@index([providerId, status, createdAt])
+  @@index([collegeId, status])
+  @@map("job_agreements")
 }
