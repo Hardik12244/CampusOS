@@ -28,6 +28,8 @@ const AGREEMENT_SELECT = {
   agreedPricePaise: true,
   agreedDeadline: true,
   status: true,
+  jobStatus: true,
+  lastActivityAt: true,
   createdAt: true,
   updatedAt: true,
   assignmentRequest: {
@@ -121,6 +123,8 @@ export function serializeAgreement(row: AgreementRow, currentUserId: string) {
     agreedPricePaise: row.agreedPricePaise,
     agreedDeadline: row.agreedDeadline,
     status: row.status,
+    jobStatus: row.jobStatus,
+    lastActivityAt: row.lastActivityAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     viewerRole: row.requesterId === currentUserId ? ("REQUESTER" as const) : ("PROVIDER" as const),

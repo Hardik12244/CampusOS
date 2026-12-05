@@ -59,6 +59,34 @@ enum JobAgreementStatus {
   ACTIVE
 }
 
+enum JobStatus {
+  AWARDED
+  IN_PROGRESS
+  SUBMITTED
+  REVISION_REQUESTED
+  COMPLETED
+  CANCELLED
+}
+
+enum CancellationRequestStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+}
+
+enum JobActivityType {
+  JOB_AWARDED
+  WORK_STARTED
+  DELIVERABLE_SUBMITTED
+  REVISION_REQUESTED
+  REVISED_DELIVERABLE_SUBMITTED
+  DELIVERY_APPROVED
+  CANCELLATION_INITIATED
+  CANCELLATION_ACCEPTED
+  CANCELLATION_REJECTED
+  REVIEW_SUBMITTED
+}
+
 model User {
   id              String        @id @default(cuid())
   email           String        @unique
@@ -77,8 +105,16 @@ model User {
   assignmentRequests      AssignmentRequest[]     @relation("RequestedAssignments")
   awardedRequests         AssignmentRequest[]     @relation("SelectedProviderRequests")
   bids                    Bid[]                   @relation("ProviderBids")
-  requesterAgreements     JobAgreement[]          @relation("RequesterAgreements")
-  providerAgreements      JobAgreement[]          @relation("ProviderAgreements")
+  requesterAgreements     JobAgreement[]           @relation("RequesterAgreements")
+  providerAgreements      JobAgreement[]           @relation("ProviderAgreements")
+  approvedJobs            JobAgreement[]           @relation("ApprovedJobs")
+  jobSubmissions          JobSubmission[]          @relation("SubmittedDeliverables")
+  revisionRequests        JobSubmission[]          @relation("RequestedRevisions")
+  initiatedCancellations  JobCancellationRequest[] @relation("InitiatedCancellations")
+  respondedCancellations  JobCancellationRequest[] @relation("RespondedCancellations")
+  jobActivities           JobActivity[]            @relation("JobActivityActor")
+  reviewsGiven            JobReview[]              @relation("ReviewsGiven")
+  reviewsReceived         JobReview[]              @relation("ReviewsReceived")
 
   @@index([accountStatus])
   @@map("users")
@@ -300,17 +336,123 @@ model JobAgreement {
   agreedPricePaise    Int
   agreedDeadline      DateTime
   status              JobAgreementStatus @default(ACTIVE)
+  jobStatus           JobStatus          @default(AWARDED)
+  startedAt           DateTime?
+  submittedAt         DateTime?
+  completedAt         DateTime?
+  cancelledAt         DateTime?
+  approvedById        String?
+  lastActivityAt      DateTime           @default(now())
   createdAt           DateTime           @default(now())
   updatedAt           DateTime           @updatedAt
 
-  assignmentRequest AssignmentRequest @relation(fields: [assignmentRequestId], references: [id], onDelete: Cascade)
-  acceptedBid       Bid               @relation(fields: [acceptedBidId], references: [id], onDelete: Cascade)
-  requester         User              @relation("RequesterAgreements", fields: [requesterId], references: [id], onDelete: Cascade)
-  provider          User              @relation("ProviderAgreements", fields: [providerId], references: [id], onDelete: Cascade)
-  college           College           @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  assignmentRequest    AssignmentRequest        @relation(fields: [assignmentRequestId], references: [id], onDelete: Cascade)
+  acceptedBid          Bid                      @relation(fields: [acceptedBidId], references: [id], onDelete: Cascade)
+  requester            User                     @relation("RequesterAgreements", fields: [requesterId], references: [id], onDelete: Cascade)
+  provider             User                     @relation("ProviderAgreements", fields: [providerId], references: [id], onDelete: Cascade)
+  approvedBy           User?                    @relation("ApprovedJobs", fields: [approvedById], references: [id], onDelete: SetNull)
+  college              College                  @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  submissions          JobSubmission[]
+  cancellationRequests JobCancellationRequest[]
+  activities           JobActivity[]
+  reviews              JobReview[]
 
   @@index([requesterId, status, createdAt])
   @@index([providerId, status, createdAt])
+  @@index([requesterId, jobStatus, lastActivityAt])
+  @@index([providerId, jobStatus, lastActivityAt])
   @@index([collegeId, status])
+  @@index([collegeId, jobStatus])
   @@map("job_agreements")
+}
+
+model JobSubmission {
+  id                    String    @id @default(cuid())
+  jobId                 String
+  versionNumber         Int
+  submittedById         String
+  message               String
+  revisionRequestedById String?
+  revisionMessage       String?
+  revisionRequestedAt   DateTime?
+  createdAt             DateTime  @default(now())
+
+  job                 JobAgreement              @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  submittedBy         User                      @relation("SubmittedDeliverables", fields: [submittedById], references: [id], onDelete: Cascade)
+  revisionRequestedBy User?                     @relation("RequestedRevisions", fields: [revisionRequestedById], references: [id], onDelete: SetNull)
+  attachments         JobSubmissionAttachment[]
+
+  @@unique([jobId, versionNumber])
+  @@index([jobId, createdAt])
+  @@index([submittedById])
+  @@map("job_submissions")
+}
+
+model JobSubmissionAttachment {
+  id               String   @id @default(cuid())
+  submissionId     String
+  originalFilename String
+  storageKey       String   @unique
+  mimeType         String
+  sizeBytes        Int
+  createdAt        DateTime @default(now())
+
+  submission JobSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@index([submissionId])
+  @@map("job_submission_attachments")
+}
+
+model JobCancellationRequest {
+  id            String                    @id @default(cuid())
+  jobId         String
+  initiatedById String
+  reason        String
+  status        CancellationRequestStatus @default(PENDING)
+  respondedById String?
+  respondedAt   DateTime?
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
+
+  job         JobAgreement @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  initiatedBy User         @relation("InitiatedCancellations", fields: [initiatedById], references: [id], onDelete: Cascade)
+  respondedBy User?        @relation("RespondedCancellations", fields: [respondedById], references: [id], onDelete: SetNull)
+
+  @@index([jobId, status, createdAt])
+  @@map("job_cancellation_requests")
+}
+
+model JobActivity {
+  id        String          @id @default(cuid())
+  jobId     String
+  actorId   String
+  type      JobActivityType
+  message   String?
+  metadata  Json?
+  createdAt DateTime        @default(now())
+
+  job   JobAgreement @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  actor User         @relation("JobActivityActor", fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, createdAt])
+  @@map("job_activities")
+}
+
+model JobReview {
+  id         String   @id @default(cuid())
+  jobId      String
+  reviewerId String
+  revieweeId String
+  rating     Int
+  comment    String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  job      JobAgreement @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  reviewer User         @relation("ReviewsGiven", fields: [reviewerId], references: [id], onDelete: Cascade)
+  reviewee User         @relation("ReviewsReceived", fields: [revieweeId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, reviewerId])
+  @@index([revieweeId, createdAt])
+  @@map("job_reviews")
 }

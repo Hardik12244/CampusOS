@@ -4,10 +4,13 @@ import {
   AGREEMENT_STATUS_META,
   ASSIGNMENT_CATEGORIES,
   BID_STATUS_META,
+  DELIVERABLE_ACCEPT_EXTENSIONS,
+  JOB_STATUS_META,
   STATUS_META,
   formatFileSize,
   formatInrFromPaise,
   getAttachmentAccessUrl,
+  getJobDeliverableAccessUrl,
 } from "./assignments";
 
 void describe("Assignment frontend helpers", () => {
@@ -20,6 +23,16 @@ void describe("Assignment frontend helpers", () => {
     assert.equal(BID_STATUS_META.PENDING.label, "Pending review");
     assert.equal(BID_STATUS_META.ACCEPTED.label, "Accepted");
     assert.equal(AGREEMENT_STATUS_META.ACTIVE.label, "Active agreement");
+    assert.equal(JOB_STATUS_META.AWARDED.label, "Awarded");
+    assert.equal(JOB_STATUS_META.REVISION_REQUESTED.label, "Revision Requested");
+    assert.equal(JOB_STATUS_META.COMPLETED.label, "Completed");
+  });
+
+  void it("builds authorized deliverable attachment URLs and extension rules", () => {
+    assert.ok(DELIVERABLE_ACCEPT_EXTENSIONS.has(".docx"));
+    assert.ok(DELIVERABLE_ACCEPT_EXTENSIONS.has(".pptx"));
+    const dlUrl = getJobDeliverableAccessUrl("job_1", "sub_2", "att_3", true);
+    assert.ok(dlUrl.endsWith("/api/jobs/job_1/submissions/sub_2/attachments/att_3?download=1"));
   });
 
   void it("formats INR paise amounts accurately", () => {

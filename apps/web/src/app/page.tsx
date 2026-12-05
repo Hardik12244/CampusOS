@@ -63,8 +63,14 @@ export default async function HomePage() {
                   <ArrowRight className="h-4 w-4" />
                 </Link>
                 <Link
-                  href={`/profile/${auth.profile?.username}`}
+                  href="/my-jobs"
                   className="inline-flex h-12 items-center gap-2 rounded-full bg-[#171717] px-6 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#2a2a2a]"
+                >
+                  My Jobs
+                </Link>
+                <Link
+                  href={`/profile/${auth.profile?.username}`}
+                  className="inline-flex h-12 items-center gap-2 rounded-full border border-[#E7E5E0] bg-white px-6 text-sm font-medium text-[#171717] shadow-2xs transition-colors hover:bg-[#F4F3EF]"
                 >
                   Open my profile
                 </Link>

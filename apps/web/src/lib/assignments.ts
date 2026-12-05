@@ -3,6 +3,7 @@ import type {
   AssignmentRequestStatus,
   BidStatus,
   JobAgreementStatus,
+  JobStatus,
 } from "./api";
 import type { BadgeTone } from "@/components/ui/Badge";
 import { publicEnv } from "./env";
@@ -88,6 +89,15 @@ export const AGREEMENT_STATUS_META: Record<JobAgreementStatus, { label: string; 
     ACTIVE: { label: "Active agreement", tone: "lime" },
   };
 
+export const JOB_STATUS_META: Record<JobStatus, { label: string; tone: BadgeTone }> = {
+  AWARDED: { label: "Awarded", tone: "lavender" },
+  IN_PROGRESS: { label: "In Progress", tone: "sky" },
+  SUBMITTED: { label: "Awaiting Review", tone: "butter" },
+  REVISION_REQUESTED: { label: "Revision Requested", tone: "coral" },
+  COMPLETED: { label: "Completed", tone: "lime" },
+  CANCELLED: { label: "Cancelled", tone: "neutral" },
+};
+
 export const SORT_OPTIONS = [
   { value: "newest", label: "Newest first" },
   { value: "oldest", label: "Oldest first" },
@@ -110,6 +120,17 @@ export const ALLOWED_ATTACHMENT_MIME_TYPES = new Set([
   "image/jpeg",
   "image/png",
   "image/webp",
+]);
+
+export const DELIVERABLE_ACCEPT_EXTENSIONS = new Set([
+  ".pdf",
+  ".doc",
+  ".docx",
+  ".ppt",
+  ".pptx",
+  ".jpg",
+  ".jpeg",
+  ".png",
 ]);
 
 export function formatInrFromPaise(paise: number): string {
@@ -163,5 +184,15 @@ export function getAttachmentAccessUrl(
   download = false,
 ): string {
   const base = `${publicEnv.NEXT_PUBLIC_API_URL}/api/assignment-requests/${encodeURIComponent(requestId)}/attachments/${encodeURIComponent(attachmentId)}`;
+  return download ? `${base}?download=1` : base;
+}
+
+export function getJobDeliverableAccessUrl(
+  jobId: string,
+  submissionId: string,
+  attachmentId: string,
+  download = false,
+): string {
+  const base = `${publicEnv.NEXT_PUBLIC_API_URL}/api/jobs/${encodeURIComponent(jobId)}/submissions/${encodeURIComponent(submissionId)}/attachments/${encodeURIComponent(attachmentId)}`;
   return download ? `${base}?download=1` : base;
 }

@@ -42,12 +42,20 @@ export default async function AgreementDetailPage({ params }: AgreementDetailPag
             Back to Assignment Request
           </Link>
 
-          <Link
-            href="/my-bids"
-            className="text-xs font-medium text-[#57534E] underline underline-offset-4 hover:text-[#171717]"
-          >
-            All Bids & Agreements
-          </Link>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href={`/jobs/${agreement.id}`}
+              className="inline-flex h-9 items-center rounded-full bg-[#171717] px-4 text-xs font-medium text-white transition-colors hover:bg-[#2a2a2a]"
+            >
+              Open Job Workspace
+            </Link>
+            <Link
+              href="/my-bids"
+              className="text-xs font-medium text-[#57534E] underline underline-offset-4 hover:text-[#171717]"
+            >
+              All Bids & Agreements
+            </Link>
+          </div>
         </div>
 
         <AgreementSummaryCard

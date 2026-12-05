@@ -12,6 +12,7 @@ export async function getPublicProfileByUsername(username: string) {
     where: { username: normalizedUsername },
     select: {
       id: true,
+      userId: true,
       fullName: true,
       username: true,
       profileImageUrl: true,
@@ -52,6 +53,44 @@ export async function getPublicProfileByUsername(username: string) {
     throw new AppError(404, "PROFILE_NOT_FOUND", "Student profile not found");
   }
 
+  const [reviewAgg, reviewRows] = await Promise.all([
+    prisma.jobReview.aggregate({
+      where: { revieweeId: profile.userId },
+      _avg: { rating: true },
+      _count: { _all: true },
+    }),
+    prisma.jobReview.findMany({
+      where: { revieweeId: profile.userId },
+      orderBy: [{ createdAt: "desc" }],
+      take: 20,
+      select: {
+        id: true,
+        rating: true,
+        comment: true,
+        createdAt: true,
+        job: {
+          select: {
+            id: true,
+            assignmentRequest: {
+              select: { title: true },
+            },
+          },
+        },
+        reviewer: {
+          select: {
+            profile: {
+              select: {
+                fullName: true,
+                username: true,
+                profileImageUrl: true,
+              },
+            },
+          },
+        },
+      },
+    }),
+  ]);
+
   return {
     id: profile.id,
     fullName: profile.fullName,
@@ -68,6 +107,24 @@ export async function getPublicProfileByUsername(username: string) {
     colleges: profile.user.memberships.map((membership) => ({
       ...membership.college,
       verificationStatus: membership.verificationStatus,
+    })),
+    ratingSummary: {
+      averageRating:
+        reviewAgg._avg.rating !== null ? Math.round(reviewAgg._avg.rating * 10) / 10 : null,
+      reviewCount: reviewAgg._count._all,
+    },
+    reviews: reviewRows.map((row) => ({
+      id: row.id,
+      rating: row.rating,
+      comment: row.comment,
+      createdAt: row.createdAt,
+      jobId: row.job.id,
+      assignmentTitle: row.job.assignmentRequest.title,
+      reviewer: row.reviewer.profile ?? {
+        fullName: "CampusOS Student",
+        username: "student",
+        profileImageUrl: null,
+      },
     })),
   };
 }

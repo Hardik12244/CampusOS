@@ -3,6 +3,7 @@ import type {
   AssignmentRequestItem,
   AuthSessionData,
   JobAgreementItem,
+  JobDetailsResponse,
   PublicStudentProfile,
 } from "./api";
 import { publicEnv } from "./env";
@@ -164,5 +165,42 @@ export async function getServerAgreement(
     return { agreement: data.agreement, unauthorized: false };
   } catch {
     return { agreement: null, unauthorized: false };
+  }
+}
+
+export async function getServerJobDetails(
+  jobId: string,
+): Promise<{ details: JobDetailsResponse | null; unauthorized: boolean }> {
+  try {
+    const cookieStore = await cookies();
+    const cookieHeader = cookieStore
+      .getAll()
+      .map((c) => `${c.name}=${c.value}`)
+      .join("; ");
+
+    if (!cookieHeader) {
+      return { details: null, unauthorized: true };
+    }
+
+    const response = await fetch(`${getServerApiBase()}/api/jobs/${encodeURIComponent(jobId)}`, {
+      method: "GET",
+      headers: {
+        Cookie: cookieHeader,
+        "X-CampusOS-Request": "1",
+      },
+      cache: "no-store",
+    });
+
+    if (response.status === 401) {
+      return { details: null, unauthorized: true };
+    }
+    if (!response.ok) {
+      return { details: null, unauthorized: false };
+    }
+
+    const details = (await response.json()) as JobDetailsResponse;
+    return { details, unauthorized: false };
+  } catch {
+    return { details: null, unauthorized: false };
   }
 }

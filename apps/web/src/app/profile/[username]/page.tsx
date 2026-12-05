@@ -1,4 +1,4 @@
-import { Building2, Calendar, CheckCircle2, GraduationCap, Pencil } from "lucide-react";
+import { Building2, Calendar, CheckCircle2, GraduationCap, Pencil, Star } from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Avatar } from "@/components/ui/Avatar";
@@ -55,6 +55,14 @@ export default async function PublicProfilePage({ params }: PublicProfilePagePro
                       <Badge tone="lime">
                         <CheckCircle2 className="h-3 w-3" />
                         Profile complete
+                      </Badge>
+                    )}
+                    {profile.ratingSummary.reviewCount > 0 && (
+                      <Badge tone="butter">
+                        <Star className="h-3 w-3 fill-[#171717]" />
+                        {profile.ratingSummary.averageRating?.toFixed(1)} ·{" "}
+                        {profile.ratingSummary.reviewCount}{" "}
+                        {profile.ratingSummary.reviewCount === 1 ? "review" : "reviews"}
                       </Badge>
                     )}
                   </div>
@@ -168,6 +176,82 @@ export default async function PublicProfilePage({ params }: PublicProfilePagePro
             )}
           </Card>
         </div>
+
+        {/* Reviews & Ratings Section */}
+        <Card padding="lg" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-semibold text-[#171717]">Reviews & Ratings</h2>
+              <p className="mt-0.5 text-xs text-[#57534E]">
+                Verified reviews from completed CampusOS assignment jobs.
+              </p>
+            </div>
+            {profile.ratingSummary.reviewCount > 0 ? (
+              <Badge tone="butter">
+                <Star className="h-3.5 w-3.5 fill-[#171717]" />
+                {profile.ratingSummary.averageRating?.toFixed(1)} average ·{" "}
+                {profile.ratingSummary.reviewCount}{" "}
+                {profile.ratingSummary.reviewCount === 1 ? "review" : "reviews"}
+              </Badge>
+            ) : (
+              <Badge tone="neutral">No reviews yet</Badge>
+            )}
+          </div>
+
+          {profile.reviews.length > 0 ? (
+            <div className="space-y-3">
+              {profile.reviews.map((review) => (
+                <div
+                  key={review.id}
+                  className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-4 space-y-2.5"
+                >
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <Avatar
+                        name={review.reviewer.fullName}
+                        imageUrl={review.reviewer.profileImageUrl}
+                        size="sm"
+                      />
+                      <div>
+                        <Link
+                          href={`/profile/${review.reviewer.username}`}
+                          className="text-sm font-semibold text-[#171717] hover:underline"
+                        >
+                          {review.reviewer.fullName}
+                        </Link>
+                        <p className="text-xs text-[#78716C]">
+                          For: {review.assignmentTitle} ·{" "}
+                          {new Date(review.createdAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-0.5">
+                      {Array.from({ length: 5 }).map((_, idx) => (
+                        <Star
+                          key={idx}
+                          className={`h-4 w-4 ${
+                            idx < review.rating ? "fill-[#171717] text-[#171717]" : "text-[#D6D3CD]"
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {review.comment && (
+                    <p className="text-sm leading-relaxed text-[#292524]">{review.comment}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              illustration={<SparkSticker className="h-10 w-10" />}
+              title="No completed job reviews yet"
+              description="Ratings and written feedback appear here after completing an assignment job."
+            />
+          )}
+        </Card>
       </div>
     </div>
   );

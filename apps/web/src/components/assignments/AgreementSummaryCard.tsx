@@ -133,15 +133,23 @@ export function AgreementSummaryCard({
       {showDetailLink && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#171717]/10 pt-3">
           <p className="text-xs text-[#2F5200]">
-            Both requester and selected provider see this confirmed snapshot.
+            Both requester and selected provider manage work delivery inside the Job Workspace.
           </p>
-          <Link
-            href={`/agreements/${agreement.id}`}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#171717] px-4 text-xs font-medium text-white transition-colors hover:bg-[#2a2a2a]"
-          >
-            View agreement record
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href={`/agreements/${agreement.id}`}
+              className="inline-flex h-9 items-center rounded-full border border-[#171717]/15 bg-white px-3.5 text-xs font-medium text-[#171717] transition-colors hover:bg-[#F4F3EF]"
+            >
+              Agreement record
+            </Link>
+            <Link
+              href={`/jobs/${agreement.id}`}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#171717] px-4 text-xs font-medium text-white transition-colors hover:bg-[#2a2a2a]"
+            >
+              Open Job Workspace
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
         </div>
       )}
     </Card>

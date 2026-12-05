@@ -4,6 +4,7 @@ import {
   sanitizeOriginalFilename,
   validateAttachmentBuffer,
   validateAvatarBuffer,
+  validateDeliverableBuffer,
 } from "./imageValidation.js";
 import { LocalStorageAdapter } from "./localStorage.adapter.js";
 import { S3StorageAdapter } from "./s3Storage.adapter.js";
@@ -58,6 +59,36 @@ export async function uploadAssignmentAttachmentObject(params: {
   const validated = validateAttachmentBuffer(params.buffer, params.declaredMimeType);
   const safeRequestId = params.requestId.replace(/[^a-zA-Z0-9_-]/g, "");
   const key = `assignments/${safeRequestId}/${crypto.randomUUID()}.${validated.ext}`;
+
+  await storageAdapter.uploadObject({
+    key,
+    buffer: params.buffer,
+    contentType: validated.mimeType,
+    visibility: "private",
+  });
+
+  return {
+    key,
+    originalFilename: sanitizeOriginalFilename(params.originalFilename),
+    mimeType: validated.mimeType,
+    sizeBytes: params.buffer.length,
+  };
+}
+
+export async function uploadJobDeliverableObject(params: {
+  jobId: string;
+  versionNumber: number;
+  buffer: Buffer;
+  originalFilename: string;
+  declaredMimeType?: string;
+}): Promise<UploadedAttachmentMetadata> {
+  const validated = validateDeliverableBuffer(
+    params.buffer,
+    params.originalFilename,
+    params.declaredMimeType,
+  );
+  const safeJobId = params.jobId.replace(/[^a-zA-Z0-9_-]/g, "");
+  const key = `job-submissions/${safeJobId}/v${params.versionNumber}/${crypto.randomUUID()}.${validated.ext}`;
 
   await storageAdapter.uploadObject({
     key,

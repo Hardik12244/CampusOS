@@ -2,7 +2,9 @@ import {
   AccountStatus,
   AssignmentRequestStatus,
   BidStatus,
+  JobActivityType,
   JobAgreementStatus,
+  JobStatus,
   Prisma,
   getPrismaClient,
 } from "@campus-os/database";
@@ -826,8 +828,24 @@ export async function acceptBid(params: { bidId: string; auth: AuthContext }) {
           agreedPricePaise: bidRow.proposedPricePaise,
           agreedDeadline: reqRow.deadline,
           status: JobAgreementStatus.ACTIVE,
+          jobStatus: JobStatus.AWARDED,
+          lastActivityAt: now,
         },
         select: { id: true },
+      });
+
+      await tx.jobActivity.create({
+        data: {
+          jobId: agreement.id,
+          actorId: reqRow.requesterId,
+          type: JobActivityType.JOB_AWARDED,
+          message: "Provider selected and job agreement created",
+          metadata: {
+            acceptedBidId: bidRow.id,
+            providerId: bidRow.providerId,
+            agreedPricePaise: bidRow.proposedPricePaise,
+          },
+        },
       });
 
       return {

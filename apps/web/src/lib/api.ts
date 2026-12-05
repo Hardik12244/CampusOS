@@ -70,6 +70,20 @@ export interface AuthSessionData {
   memberships: MembershipItem[];
 }
 
+export interface PublicProfileReviewItem {
+  id: string;
+  rating: number;
+  comment: string | null;
+  createdAt: string;
+  jobId: string;
+  assignmentTitle: string;
+  reviewer: {
+    fullName: string;
+    username: string;
+    profileImageUrl: string | null;
+  };
+}
+
 export interface PublicStudentProfile extends UserProfile {
   createdAt: string;
   colleges: Array<{
@@ -82,6 +96,11 @@ export interface PublicStudentProfile extends UserProfile {
     state: string | null;
     verificationStatus: CollegeVerificationStatus;
   }>;
+  ratingSummary: {
+    averageRating: number | null;
+    reviewCount: number;
+  };
+  reviews: PublicProfileReviewItem[];
 }
 
 export interface EmailDeliveryInfo {
@@ -313,6 +332,150 @@ export interface AssignmentsPagination {
 export interface AssignmentsListResponse {
   requests: AssignmentRequestItem[];
   pagination: AssignmentsPagination;
+}
+
+export type JobStatus =
+  "AWARDED" | "IN_PROGRESS" | "SUBMITTED" | "REVISION_REQUESTED" | "COMPLETED" | "CANCELLED";
+
+export type CancellationRequestStatus = "PENDING" | "ACCEPTED" | "REJECTED";
+
+export type JobActivityType =
+  | "JOB_AWARDED"
+  | "WORK_STARTED"
+  | "DELIVERABLE_SUBMITTED"
+  | "REVISION_REQUESTED"
+  | "REVISED_DELIVERABLE_SUBMITTED"
+  | "DELIVERY_APPROVED"
+  | "CANCELLATION_INITIATED"
+  | "CANCELLATION_ACCEPTED"
+  | "CANCELLATION_REJECTED"
+  | "REVIEW_SUBMITTED";
+
+export interface JobPendingCancellationSummary {
+  id: string;
+  initiatedById: string;
+  reason: string;
+  status: CancellationRequestStatus;
+  createdAt: string;
+}
+
+export interface JobItem {
+  id: string;
+  assignmentRequestId: string;
+  acceptedBidId: string;
+  requesterId: string;
+  providerId: string;
+  collegeId: string;
+  agreedPricePaise: number;
+  agreedDeadline: string;
+  jobStatus: JobStatus;
+  startedAt: string | null;
+  submittedAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  approvedById: string | null;
+  lastActivityAt: string;
+  createdAt: string;
+  updatedAt: string;
+  viewerRole: "REQUESTER" | "PROVIDER";
+  submissionCount: number;
+  reviewCount: number;
+  pendingCancellation: JobPendingCancellationSummary | null;
+  assignmentRequest: {
+    id: string;
+    title: string;
+    description: string;
+    additionalInstructions: string | null;
+    category: AssignmentCategory;
+    budgetPaise: number;
+    deadline: string;
+    status: AssignmentRequestStatus;
+    college: {
+      id: string;
+      name: string;
+      slug: string;
+      shortName: string | null;
+      city: string | null;
+      state: string | null;
+    };
+    attachments: AssignmentAttachmentItem[];
+  };
+  acceptedBid: {
+    id: string;
+    proposedPricePaise: number;
+    message: string;
+    createdAt: string;
+    acceptedAt: string | null;
+  };
+  requester: AssignmentStudentSummary;
+  provider: AssignmentStudentSummary;
+}
+
+export interface JobsListResponse {
+  jobs: JobItem[];
+  pagination: AssignmentsPagination;
+}
+
+export interface JobSubmissionItem {
+  id: string;
+  jobId: string;
+  versionNumber: number;
+  submittedById: string;
+  message: string;
+  revisionRequestedById: string | null;
+  revisionMessage: string | null;
+  revisionRequestedAt: string | null;
+  createdAt: string;
+  submittedBy: AssignmentStudentSummary;
+  revisionRequestedBy: AssignmentStudentSummary | null;
+  attachments: AssignmentAttachmentItem[];
+}
+
+export interface JobCancellationItem {
+  id: string;
+  jobId: string;
+  initiatedById: string;
+  reason: string;
+  status: CancellationRequestStatus;
+  respondedById: string | null;
+  respondedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  initiatedBy: AssignmentStudentSummary;
+  respondedBy: AssignmentStudentSummary | null;
+}
+
+export interface JobActivityItem {
+  id: string;
+  jobId: string;
+  actorId: string;
+  type: JobActivityType;
+  message: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+  actor: AssignmentStudentSummary;
+}
+
+export interface JobReviewItem {
+  id: string;
+  jobId: string;
+  reviewerId: string;
+  revieweeId: string;
+  rating: number;
+  comment: string | null;
+  createdAt: string;
+  updatedAt: string;
+  reviewer: AssignmentStudentSummary;
+  reviewee: AssignmentStudentSummary;
+}
+
+export interface JobDetailsResponse {
+  job: JobItem;
+  submissions: JobSubmissionItem[];
+  cancellationRequests: JobCancellationItem[];
+  activities: JobActivityItem[];
+  reviews: JobReviewItem[];
+  myReview: JobReviewItem | null;
 }
 
 export class ApiClientError extends Error {

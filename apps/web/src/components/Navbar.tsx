@@ -4,6 +4,7 @@ import {
   BriefcaseBusiness,
   ChevronDown,
   ClipboardList,
+  FolderKanban,
   Gavel,
   LogOut,
   Settings,
@@ -108,6 +109,19 @@ export function Navbar() {
             </Link>
           )}
 
+          {auth && (
+            <Link
+              href="/my-jobs"
+              className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                pathname.startsWith("/my-jobs") || pathname.startsWith("/jobs/")
+                  ? "bg-[#C8F36A] text-[#171717]"
+                  : "text-[#57534E] hover:bg-[#F4F3EF] hover:text-[#171717]"
+              }`}
+            >
+              My Jobs
+            </Link>
+          )}
+
           {auth && username && (
             <Link
               href={`/profile/${username}`}
@@ -203,6 +217,15 @@ export function Navbar() {
                     >
                       <Gavel className="h-4 w-4 text-[#57534E]" />
                       My Bids & Agreements
+                    </Link>
+
+                    <Link
+                      href="/my-jobs"
+                      role="menuitem"
+                      className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF] sm:hidden"
+                    >
+                      <FolderKanban className="h-4 w-4 text-[#57534E]" />
+                      My Jobs
                     </Link>
 
                     {username && (
