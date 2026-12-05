@@ -1,0 +1,43 @@
+import { Router } from "express";
+import multer from "multer";
+import { env } from "../../config/env.js";
+import { requireAuth, requireVerifiedEmail } from "../../middleware/auth.js";
+import {
+  browseAssignmentsController,
+  createAssignmentController,
+  deleteAssignmentController,
+  downloadAttachmentController,
+  getAssignmentController,
+  myAssignmentsController,
+  updateAssignmentController,
+} from "./assignments.controller.js";
+
+const attachmentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: env.attachmentMaxBytes,
+    files: env.attachmentMaxCount,
+  },
+});
+
+export const assignmentsRouter: Router = Router();
+
+assignmentsRouter.use(requireAuth, requireVerifiedEmail);
+
+assignmentsRouter.get("/", browseAssignmentsController);
+assignmentsRouter.get("/me", myAssignmentsController);
+assignmentsRouter.post(
+  "/",
+  requireVerifiedEmail,
+  attachmentUpload.array("attachments", env.attachmentMaxCount),
+  createAssignmentController,
+);
+assignmentsRouter.get("/:id", getAssignmentController);
+assignmentsRouter.patch(
+  "/:id",
+  requireVerifiedEmail,
+  attachmentUpload.array("attachments", env.attachmentMaxCount),
+  updateAssignmentController,
+);
+assignmentsRouter.delete("/:id", requireVerifiedEmail, deleteAssignmentController);
+assignmentsRouter.get("/:id/attachments/:attachmentId", downloadAttachmentController);

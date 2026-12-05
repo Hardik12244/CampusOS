@@ -1,0 +1,592 @@
+import crypto from "node:crypto";
+import { AssignmentRequestStatus, type Prisma, getPrismaClient } from "@campus-os/database";
+import { env } from "../../config/env.js";
+import { hasCollegeAccess, type AuthContext } from "../../middleware/auth.js";
+import { AppError } from "../../middleware/errorHandler.js";
+import { validateAttachmentBuffer } from "../../services/storage/imageValidation.js";
+import {
+  deleteStoredObject,
+  readStoredObject,
+  uploadAssignmentAttachmentObject,
+  type UploadedAttachmentMetadata,
+} from "../../services/storage/storage.service.js";
+import type {
+  AssignmentSortOption,
+  BrowseAssignmentsQuery,
+  CreateAssignmentInput,
+  MyAssignmentsQuery,
+  UpdateAssignmentInput,
+} from "./assignments.schemas.js";
+
+const ASSIGNMENT_REQUEST_SELECT = {
+  id: true,
+  title: true,
+  description: true,
+  additionalInstructions: true,
+  category: true,
+  budgetPaise: true,
+  isBudgetFlexible: true,
+  deadline: true,
+  status: true,
+  requesterId: true,
+  collegeId: true,
+  createdAt: true,
+  updatedAt: true,
+  requester: {
+    select: {
+      id: true,
+      profile: {
+        select: {
+          fullName: true,
+          username: true,
+          profileImageUrl: true,
+          course: true,
+          branch: true,
+          graduationYear: true,
+        },
+      },
+    },
+  },
+  college: {
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      shortName: true,
+      city: true,
+      state: true,
+    },
+  },
+  attachments: {
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      originalFilename: true,
+      mimeType: true,
+      sizeBytes: true,
+      createdAt: true,
+    },
+  },
+} satisfies Prisma.AssignmentRequestSelect;
+
+type AssignmentRow = Prisma.AssignmentRequestGetPayload<{
+  select: typeof ASSIGNMENT_REQUEST_SELECT;
+}>;
+
+export interface UploadedFileInput {
+  buffer: Buffer;
+  originalname: string;
+  mimetype: string;
+}
+
+function serializeAssignmentRequest(row: AssignmentRow, currentUserId: string) {
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    additionalInstructions: row.additionalInstructions,
+    category: row.category,
+    budgetPaise: row.budgetPaise,
+    isBudgetFlexible: row.isBudgetFlexible,
+    deadline: row.deadline,
+    status: row.status,
+    collegeId: row.collegeId,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    isOwner: row.requesterId === currentUserId,
+    requester: row.requester.profile
+      ? {
+          fullName: row.requester.profile.fullName,
+          username: row.requester.profile.username,
+          profileImageUrl: row.requester.profile.profileImageUrl,
+          course: row.requester.profile.course,
+          branch: row.requester.profile.branch,
+          graduationYear: row.requester.profile.graduationYear,
+        }
+      : {
+          fullName: "CampusOS Student",
+          username: "student",
+          profileImageUrl: null,
+          course: null,
+          branch: null,
+          graduationYear: null,
+        },
+    college: row.college,
+    attachments: row.attachments,
+    attachmentCount: row.attachments.length,
+  };
+}
+
+function getOrderBy(
+  sort: AssignmentSortOption,
+): Prisma.AssignmentRequestOrderByWithRelationInput[] {
+  switch (sort) {
+    case "oldest":
+      return [{ createdAt: "asc" }];
+    case "budget_asc":
+      return [{ budgetPaise: "asc" }, { createdAt: "desc" }];
+    case "budget_desc":
+      return [{ budgetPaise: "desc" }, { createdAt: "desc" }];
+    case "deadline_asc":
+      return [{ deadline: "asc" }, { createdAt: "desc" }];
+    case "newest":
+    default:
+      return [{ createdAt: "desc" }];
+  }
+}
+
+function resolveDeadlineCutoff(query: BrowseAssignmentsQuery): Date | undefined {
+  if (query.deadlineBefore) {
+    return query.deadlineBefore;
+  }
+
+  const now = Date.now();
+  switch (query.deadlineFilter) {
+    case "24h":
+      return new Date(now + 24 * 60 * 60 * 1000);
+    case "7d":
+      return new Date(now + 7 * 24 * 60 * 60 * 1000);
+    case "30d":
+      return new Date(now + 30 * 24 * 60 * 60 * 1000);
+    case "all":
+    default:
+      return undefined;
+  }
+}
+
+async function uploadValidatedFiles(
+  requestId: string,
+  files: UploadedFileInput[],
+): Promise<UploadedAttachmentMetadata[]> {
+  if (files.length > env.attachmentMaxCount) {
+    throw new AppError(
+      400,
+      "TOO_MANY_FILES",
+      `You can attach at most ${env.attachmentMaxCount} files per request`,
+    );
+  }
+
+  // Validate all files up front before uploading anything to storage.
+  for (const file of files) {
+    validateAttachmentBuffer(file.buffer, file.mimetype);
+  }
+
+  const uploaded: UploadedAttachmentMetadata[] = [];
+  try {
+    for (const file of files) {
+      const meta = await uploadAssignmentAttachmentObject({
+        requestId,
+        buffer: file.buffer,
+        originalFilename: file.originalname,
+        declaredMimeType: file.mimetype,
+      });
+      uploaded.push(meta);
+    }
+    return uploaded;
+  } catch (error) {
+    await Promise.all(uploaded.map((item) => deleteStoredObject(item.key).catch(() => undefined)));
+    throw error;
+  }
+}
+
+export async function createAssignmentRequest(params: {
+  requesterId: string;
+  collegeId: string;
+  input: CreateAssignmentInput;
+  files: UploadedFileInput[];
+}) {
+  const prisma = getPrismaClient();
+  const requestId = `req_${crypto.randomBytes(12).toString("hex")}`;
+  const uploadedAttachments = await uploadValidatedFiles(requestId, params.files);
+
+  try {
+    const created = await prisma.$transaction(async (tx) => {
+      return tx.assignmentRequest.create({
+        data: {
+          id: requestId,
+          title: params.input.title,
+          description: params.input.description,
+          additionalInstructions: params.input.additionalInstructions ?? null,
+          category: params.input.category,
+          budgetPaise: params.input.budgetPaise,
+          isBudgetFlexible: params.input.isBudgetFlexible,
+          deadline: params.input.deadline,
+          status: AssignmentRequestStatus.OPEN,
+          requesterId: params.requesterId,
+          collegeId: params.collegeId,
+          ...(uploadedAttachments.length > 0
+            ? {
+                attachments: {
+                  create: uploadedAttachments.map((item) => ({
+                    originalFilename: item.originalFilename,
+                    storageKey: item.key,
+                    mimeType: item.mimeType,
+                    sizeBytes: item.sizeBytes,
+                  })),
+                },
+              }
+            : {}),
+        },
+        select: ASSIGNMENT_REQUEST_SELECT,
+      });
+    });
+
+    return serializeAssignmentRequest(created, params.requesterId);
+  } catch (error) {
+    await Promise.all(
+      uploadedAttachments.map((item) => deleteStoredObject(item.key).catch(() => undefined)),
+    );
+    throw error;
+  }
+}
+
+export async function browseAssignmentRequests(params: {
+  collegeId: string;
+  currentUserId: string;
+  query: BrowseAssignmentsQuery;
+}) {
+  const prisma = getPrismaClient();
+  const { query } = params;
+  const offset = (query.page - 1) * query.limit;
+  const deadlineCutoff = resolveDeadlineCutoff(query);
+  const search = query.q?.trim();
+
+  const where: Prisma.AssignmentRequestWhereInput = {
+    collegeId: params.collegeId,
+    deletedAt: null,
+    status: query.status,
+    ...(query.category ? { category: query.category } : {}),
+    ...(query.minBudgetPaise !== undefined || query.maxBudgetPaise !== undefined
+      ? {
+          budgetPaise: {
+            ...(query.minBudgetPaise !== undefined ? { gte: query.minBudgetPaise } : {}),
+            ...(query.maxBudgetPaise !== undefined ? { lte: query.maxBudgetPaise } : {}),
+          },
+        }
+      : {}),
+    ...(deadlineCutoff
+      ? {
+          deadline: {
+            lte: deadlineCutoff,
+          },
+        }
+      : {}),
+    ...(search
+      ? {
+          OR: [
+            { title: { contains: search, mode: "insensitive" } },
+            { description: { contains: search, mode: "insensitive" } },
+            { additionalInstructions: { contains: search, mode: "insensitive" } },
+          ],
+        }
+      : {}),
+  };
+
+  const [total, rows] = await Promise.all([
+    prisma.assignmentRequest.count({ where }),
+    prisma.assignmentRequest.findMany({
+      where,
+      orderBy: getOrderBy(query.sort),
+      skip: offset,
+      take: query.limit,
+      select: ASSIGNMENT_REQUEST_SELECT,
+    }),
+  ]);
+
+  return {
+    requests: rows.map((row) => serializeAssignmentRequest(row, params.currentUserId)),
+    pagination: {
+      total,
+      page: query.page,
+      limit: query.limit,
+      totalPages: Math.max(1, Math.ceil(total / query.limit)),
+      hasMore: offset + rows.length < total,
+    },
+  };
+}
+
+export async function getMyAssignmentRequests(params: {
+  requesterId: string;
+  collegeId: string;
+  query: MyAssignmentsQuery;
+}) {
+  const prisma = getPrismaClient();
+  const { query } = params;
+  const offset = (query.page - 1) * query.limit;
+
+  const where: Prisma.AssignmentRequestWhereInput = {
+    requesterId: params.requesterId,
+    collegeId: params.collegeId,
+    deletedAt: null,
+    status:
+      query.status === "ALL"
+        ? {
+            in: [
+              AssignmentRequestStatus.OPEN,
+              AssignmentRequestStatus.CLOSED,
+              AssignmentRequestStatus.CANCELLED,
+            ],
+          }
+        : query.status,
+  };
+
+  const [total, rows] = await Promise.all([
+    prisma.assignmentRequest.count({ where }),
+    prisma.assignmentRequest.findMany({
+      where,
+      orderBy: [{ createdAt: "desc" }],
+      skip: offset,
+      take: query.limit,
+      select: ASSIGNMENT_REQUEST_SELECT,
+    }),
+  ]);
+
+  return {
+    requests: rows.map((row) => serializeAssignmentRequest(row, params.requesterId)),
+    pagination: {
+      total,
+      page: query.page,
+      limit: query.limit,
+      totalPages: Math.max(1, Math.ceil(total / query.limit)),
+      hasMore: offset + rows.length < total,
+    },
+  };
+}
+
+export async function getAssignmentRequestById(params: { requestId: string; auth: AuthContext }) {
+  const prisma = getPrismaClient();
+  const row = await prisma.assignmentRequest.findFirst({
+    where: {
+      id: params.requestId,
+      deletedAt: null,
+      status: { not: AssignmentRequestStatus.DELETED },
+    },
+    select: ASSIGNMENT_REQUEST_SELECT,
+  });
+
+  if (!row || !hasCollegeAccess(params.auth, row.collegeId)) {
+    throw new AppError(404, "REQUEST_NOT_FOUND", "Assignment request not found");
+  }
+
+  return serializeAssignmentRequest(row, params.auth.user.id);
+}
+
+function validateStatusTransition(
+  currentStatus: AssignmentRequestStatus,
+  nextStatus: AssignmentRequestStatus,
+): void {
+  if (currentStatus === nextStatus) {
+    return;
+  }
+
+  if (
+    currentStatus === AssignmentRequestStatus.DELETED ||
+    nextStatus === AssignmentRequestStatus.DELETED
+  ) {
+    throw new AppError(400, "INVALID_STATUS_TRANSITION", "Invalid request status transition");
+  }
+
+  if (currentStatus === AssignmentRequestStatus.CANCELLED) {
+    throw new AppError(
+      400,
+      "INVALID_STATUS_TRANSITION",
+      "Cancelled requests cannot be reopened or changed",
+    );
+  }
+}
+
+export async function updateAssignmentRequest(params: {
+  requestId: string;
+  auth: AuthContext;
+  input: UpdateAssignmentInput;
+  files: UploadedFileInput[];
+}) {
+  const prisma = getPrismaClient();
+  const existing = await prisma.assignmentRequest.findFirst({
+    where: {
+      id: params.requestId,
+      deletedAt: null,
+      status: { not: AssignmentRequestStatus.DELETED },
+    },
+    include: {
+      attachments: true,
+    },
+  });
+
+  if (!existing || !hasCollegeAccess(params.auth, existing.collegeId)) {
+    throw new AppError(404, "REQUEST_NOT_FOUND", "Assignment request not found");
+  }
+
+  if (existing.requesterId !== params.auth.user.id) {
+    throw new AppError(403, "FORBIDDEN", "Only the request owner can edit this assignment request");
+  }
+
+  if (existing.status === AssignmentRequestStatus.CANCELLED) {
+    throw new AppError(400, "REQUEST_CANCELLED", "Cancelled assignment requests cannot be edited");
+  }
+
+  if (params.input.status !== undefined) {
+    validateStatusTransition(existing.status, params.input.status);
+  }
+
+  const removeSet = new Set(params.input.removeAttachmentIds ?? []);
+  const attachmentsToRemove = existing.attachments.filter((att) => removeSet.has(att.id));
+  if (removeSet.size > 0 && attachmentsToRemove.length !== removeSet.size) {
+    throw new AppError(
+      400,
+      "INVALID_ATTACHMENT_ID",
+      "One or more selected attachments do not belong to this request",
+    );
+  }
+
+  const remainingCount = existing.attachments.length - attachmentsToRemove.length;
+  if (remainingCount + params.files.length > env.attachmentMaxCount) {
+    throw new AppError(
+      400,
+      "TOO_MANY_FILES",
+      `You can keep at most ${env.attachmentMaxCount} attachments per request`,
+    );
+  }
+
+  const uploadedNew = await uploadValidatedFiles(existing.id, params.files);
+
+  try {
+    const updated = await prisma.$transaction(async (tx) => {
+      if (attachmentsToRemove.length > 0) {
+        await tx.assignmentAttachment.deleteMany({
+          where: {
+            requestId: existing.id,
+            id: { in: attachmentsToRemove.map((att) => att.id) },
+          },
+        });
+      }
+
+      if (uploadedNew.length > 0) {
+        await tx.assignmentAttachment.createMany({
+          data: uploadedNew.map((item) => ({
+            requestId: existing.id,
+            originalFilename: item.originalFilename,
+            storageKey: item.key,
+            mimeType: item.mimeType,
+            sizeBytes: item.sizeBytes,
+          })),
+        });
+      }
+
+      return tx.assignmentRequest.update({
+        where: { id: existing.id },
+        data: {
+          ...(params.input.title !== undefined ? { title: params.input.title } : {}),
+          ...(params.input.description !== undefined
+            ? { description: params.input.description }
+            : {}),
+          ...(params.input.additionalInstructions !== undefined
+            ? { additionalInstructions: params.input.additionalInstructions }
+            : {}),
+          ...(params.input.category !== undefined ? { category: params.input.category } : {}),
+          ...(params.input.budgetPaise !== undefined
+            ? { budgetPaise: params.input.budgetPaise }
+            : {}),
+          ...(params.input.isBudgetFlexible !== undefined
+            ? { isBudgetFlexible: params.input.isBudgetFlexible }
+            : {}),
+          ...(params.input.deadline !== undefined ? { deadline: params.input.deadline } : {}),
+          ...(params.input.status !== undefined ? { status: params.input.status } : {}),
+        },
+        select: ASSIGNMENT_REQUEST_SELECT,
+      });
+    });
+
+    await Promise.all(
+      attachmentsToRemove.map((att) => deleteStoredObject(att.storageKey).catch(() => undefined)),
+    );
+
+    return serializeAssignmentRequest(updated, params.auth.user.id);
+  } catch (error) {
+    await Promise.all(
+      uploadedNew.map((item) => deleteStoredObject(item.key).catch(() => undefined)),
+    );
+    throw error;
+  }
+}
+
+export async function deleteAssignmentRequest(params: { requestId: string; auth: AuthContext }) {
+  const prisma = getPrismaClient();
+  const existing = await prisma.assignmentRequest.findFirst({
+    where: {
+      id: params.requestId,
+      deletedAt: null,
+      status: { not: AssignmentRequestStatus.DELETED },
+    },
+    include: {
+      attachments: true,
+    },
+  });
+
+  if (!existing || !hasCollegeAccess(params.auth, existing.collegeId)) {
+    throw new AppError(404, "REQUEST_NOT_FOUND", "Assignment request not found");
+  }
+
+  if (existing.requesterId !== params.auth.user.id) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Only the request owner can delete this assignment request",
+    );
+  }
+
+  // Delete stored attachment files before finalizing soft-deletion in database.
+  await Promise.all(existing.attachments.map((att) => deleteStoredObject(att.storageKey)));
+
+  const now = new Date();
+  await prisma.$transaction([
+    prisma.assignmentAttachment.deleteMany({
+      where: { requestId: existing.id },
+    }),
+    prisma.assignmentRequest.update({
+      where: { id: existing.id },
+      data: {
+        status: AssignmentRequestStatus.DELETED,
+        deletedAt: now,
+      },
+    }),
+  ]);
+}
+
+export async function getAttachmentForDownload(params: {
+  requestId: string;
+  attachmentId: string;
+  auth: AuthContext;
+}) {
+  const prisma = getPrismaClient();
+
+  const attachment = await prisma.assignmentAttachment.findFirst({
+    where: {
+      id: params.attachmentId,
+      requestId: params.requestId,
+      request: {
+        deletedAt: null,
+        status: { not: AssignmentRequestStatus.DELETED },
+      },
+    },
+    include: {
+      request: {
+        select: {
+          collegeId: true,
+        },
+      },
+    },
+  });
+
+  if (!attachment || !hasCollegeAccess(params.auth, attachment.request.collegeId)) {
+    throw new AppError(404, "ATTACHMENT_NOT_FOUND", "Attachment not found");
+  }
+
+  const buffer = await readStoredObject(attachment.storageKey);
+
+  return {
+    buffer,
+    originalFilename: attachment.originalFilename,
+    mimeType: attachment.mimeType,
+  };
+}

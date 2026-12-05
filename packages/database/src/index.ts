@@ -52,12 +52,16 @@ export async function disconnectDatabase(): Promise<void> {
 
 export {
   AccountStatus,
+  AssignmentCategory,
+  AssignmentRequestStatus,
   CollegeRole,
   CollegeVerificationStatus,
   PlatformRole,
   Prisma,
 } from "./generated/prisma/client.js";
 export type {
+  AssignmentAttachment,
+  AssignmentRequest,
   College,
   CollegeEmailDomain,
   CollegeMembership,

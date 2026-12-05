@@ -20,24 +20,29 @@ function LoginFormContent() {
   const { setAuth } = useAuth();
   const { showToast } = useToast();
 
-  const [email, setEmail] = useState("");
+  const rawNext = searchParams.get("next");
+  const initialEmail = searchParams.get("email")?.trim() ?? "";
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [needsEmailVerifyFor, setNeedsEmailVerifyFor] = useState<string | null>(null);
 
-  const rawNext = searchParams.get("next");
   const safeNext = rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : null;
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setErrorMsg(null);
+    setNeedsEmailVerifyFor(null);
     setSubmitting(true);
+
+    const normalizedEmail = email.trim().toLowerCase();
 
     try {
       const data = await apiRequest<AuthSessionData>("/api/auth/login", {
         method: "POST",
         body: {
-          email: email.trim(),
+          email: normalizedEmail,
           password,
         },
       });
@@ -51,21 +56,20 @@ function LoginFormContent() {
       if (safeNext) {
         router.push(safeNext);
       } else if (!data.user.emailVerifiedAt) {
-        router.push("/verify-email");
-      } else if (!data.profile?.profileCompletedAt) {
-        router.push("/onboarding");
-      } else if (data.profile?.username) {
-        router.push(`/profile/${data.profile.username}`);
+        router.push(`/verify-email?email=${encodeURIComponent(data.user.email)}`);
       } else {
         router.push("/");
       }
       router.refresh();
     } catch (error) {
-      setErrorMsg(
-        error instanceof ApiClientError
-          ? error.message
-          : "Unable to sign in right now. Please try again.",
-      );
+      if (error instanceof ApiClientError) {
+        if (error.code === "EMAIL_NOT_VERIFIED") {
+          setNeedsEmailVerifyFor(normalizedEmail);
+        }
+        setErrorMsg(error.message);
+      } else {
+        setErrorMsg("Unable to sign in right now. Please try again.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -94,7 +98,16 @@ function LoginFormContent() {
                 role="alert"
                 className="rounded-2xl border border-[#FDC7C7] bg-[#FFE7E7] px-4 py-3 text-sm font-medium text-[#7F1D1D]"
               >
-                {errorMsg}
+                <p>{errorMsg}</p>
+                {needsEmailVerifyFor && (
+                  <Link
+                    href={`/verify-email?email=${encodeURIComponent(needsEmailVerifyFor)}`}
+                    className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[#171717] underline underline-offset-4"
+                  >
+                    Enter OTP verification code
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                )}
               </div>
             )}
 

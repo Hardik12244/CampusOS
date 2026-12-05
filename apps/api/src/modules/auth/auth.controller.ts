@@ -6,6 +6,7 @@ import {
   forgotPasswordSchema,
   loginSchema,
   registerSchema,
+  resendVerificationSchema,
   resetPasswordSchema,
   verifyEmailSchema,
 } from "./auth.schemas.js";
@@ -16,10 +17,10 @@ import {
   logoutSession,
   registerStudent,
   requestPasswordReset,
-  resendVerificationEmail,
+  resendVerificationOtp,
   resetPasswordWithToken,
   sanitizeAuthPayload,
-  verifyEmailToken,
+  verifyEmailOtp,
 } from "./auth.service.js";
 
 function setSessionCookie(res: Response, sessionToken: string, expiresAt: Date): void {
@@ -50,12 +51,18 @@ function extractSessionMeta(req: Request) {
 
 export async function registerController(req: Request, res: Response): Promise<void> {
   const input = registerSchema.parse(req.body);
-  const result = await registerStudent(input, extractSessionMeta(req));
-
-  setSessionCookie(res, result.sessionToken, result.sessionExpiresAt);
+  const result = await registerStudent({
+    email: input.email,
+    password: input.password,
+  });
 
   res.status(201).json({
-    ...result.auth,
+    message: result.emailDelivery.delivered
+      ? "Account created. Enter the 6-digit verification code sent to your email."
+      : "Account created. Enter the 6-digit verification code logged in the development server terminal.",
+    email: result.email,
+    collegeAssigned: result.collegeAssigned,
+    collegeName: result.collegeName,
     emailDelivery: result.emailDelivery,
   });
 }
@@ -95,27 +102,24 @@ export function meController(req: Request, res: Response): void {
 
 export async function verifyEmailController(req: Request, res: Response): Promise<void> {
   const input = verifyEmailSchema.parse(req.body);
-  const result = await verifyEmailToken(input.token);
+  const result = await verifyEmailOtp(input);
 
   res.status(200).json({
-    message: "Email verified successfully",
+    message: "Email verified successfully. You can now log in.",
     emailVerifiedAt: result.emailVerifiedAt,
     collegeVerified: result.collegeVerifiedCount > 0,
   });
 }
 
 export async function resendVerificationController(req: Request, res: Response): Promise<void> {
-  if (!req.auth) {
-    throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
-  }
-
-  const delivery = await resendVerificationEmail(req.auth.user.id);
+  const input = resendVerificationSchema.parse(req.body);
+  const result = await resendVerificationOtp(input.email);
 
   res.status(200).json({
-    message: delivery.delivered
-      ? "Verification email sent"
-      : "Verification link generated in development mode (no external email provider configured)",
-    emailDelivery: delivery,
+    message: result.emailDelivery.delivered
+      ? "A new 6-digit verification code has been sent to your email."
+      : "A new verification code was generated (check the development server terminal if an unverified account exists).",
+    emailDelivery: result.emailDelivery,
   });
 }
 

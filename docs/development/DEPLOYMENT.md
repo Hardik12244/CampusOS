@@ -42,6 +42,8 @@ Configure a verified sending domain in [Resend](https://resend.com/) and set:
 Local filesystem uploads are blocked in production by default. Configure an S3-compatible bucket with public read access (or CDN domain) and set:
 
 - `STORAGE_PROVIDER=s3`
+- `ATTACHMENT_MAX_BYTES=5242880` (optional override, default 5 MB)
+- `ATTACHMENT_MAX_COUNT=5` (optional override, default 5 files)
 - `S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com` (omit for standard AWS S3)
 - `S3_REGION=auto` (or AWS region such as `ap-south-1`)
 - `S3_BUCKET=campusos-avatars`
@@ -79,9 +81,11 @@ Create a **Web Service** in Render connected to your GitHub repository:
 | `API_PUBLIC_URL`                                                                               | `https://api.campusos.example.com`     | Public API URL                                                                       |
 | `COOKIE_SAME_SITE`                                                                             | `none`                                 | Use `none` when Vercel and Render sit on separate root domains; `lax` if same domain |
 | `DATABASE_URL`                                                                                 | `postgresql://...?sslmode=verify-full` | Neon PostgreSQL connection string                                                    |
-| `EMAIL_PROVIDER`                                                                               | `resend`                               | Real email delivery                                                                  |
+| `EMAIL_PROVIDER`                                                                               | `resend`                               | Required in production (`development` fails at startup)                              |
 | `EMAIL_FROM`                                                                                   | `CampusOS <no-reply@yourdomain.com>`   | Verified sender address                                                              |
-| `RESEND_API_KEY`                                                                               | `re_...`                               | Resend secret key                                                                    |
+| `RESEND_API_KEY`                                                                               | `re_...`                               | Resend secret key (required in production)                                           |
+| `OTP_TTL_MINUTES` / `OTP_RESEND_COOLDOWN_SECONDS` / `OTP_MAX_ATTEMPTS`                         | `10` / `60` / `5`                      | Optional OTP expiry, resend cooldown, and brute-force attempt limit overrides        |
+| `DEFAULT_PILOT_COLLEGE_SLUG`                                                                   | `bpit`                                 | Default server-assigned college slug when email domain is unconfigured               |
 | `STORAGE_PROVIDER`                                                                             | `s3`                                   | Required in production                                                               |
 | `S3_REGION` / `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` / `S3_PUBLIC_BASE_URL` | Bucket config                          | S3-compatible avatar storage                                                         |
 

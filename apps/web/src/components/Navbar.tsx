@@ -1,6 +1,14 @@
 "use client";
 
-import { ChevronDown, LogOut, Settings, ShieldCheck, Sparkles, User } from "lucide-react";
+import {
+  BriefcaseBusiness,
+  ChevronDown,
+  ClipboardList,
+  LogOut,
+  Settings,
+  ShieldCheck,
+  User,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -31,7 +39,6 @@ export function Navbar() {
 
   const username = auth?.profile?.username;
   const fullName = auth?.profile?.fullName ?? "Student";
-  const needsOnboarding = Boolean(auth && !auth.profile?.profileCompletedAt);
 
   return (
     <header className="sticky top-0 z-40 px-4 pt-4 sm:px-6">
@@ -61,16 +68,29 @@ export function Navbar() {
             Home
           </Link>
 
-          {auth && needsOnboarding && (
+          {auth && (
             <Link
-              href="/onboarding"
+              href="/assignments"
               className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
-                pathname.startsWith("/onboarding")
+                pathname.startsWith("/assignments")
                   ? "bg-[#C8F36A] text-[#171717]"
                   : "text-[#57534E] hover:bg-[#F4F3EF] hover:text-[#171717]"
               }`}
             >
-              Onboarding
+              Assignments
+            </Link>
+          )}
+
+          {auth && (
+            <Link
+              href="/my-requests"
+              className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                pathname.startsWith("/my-requests")
+                  ? "bg-[#C8F36A] text-[#171717]"
+                  : "text-[#57534E] hover:bg-[#F4F3EF] hover:text-[#171717]"
+              }`}
+            >
+              My Requests
             </Link>
           )}
 
@@ -144,6 +164,24 @@ export function Navbar() {
                   </div>
 
                   <div className="mt-1.5 space-y-0.5">
+                    <Link
+                      href="/assignments"
+                      role="menuitem"
+                      className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF] sm:hidden"
+                    >
+                      <BriefcaseBusiness className="h-4 w-4 text-[#57534E]" />
+                      Assignment Marketplace
+                    </Link>
+
+                    <Link
+                      href="/my-requests"
+                      role="menuitem"
+                      className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF] sm:hidden"
+                    >
+                      <ClipboardList className="h-4 w-4 text-[#57534E]" />
+                      My Requests
+                    </Link>
+
                     {username && (
                       <Link
                         href={`/profile/${username}`}
@@ -152,17 +190,6 @@ export function Navbar() {
                       >
                         <User className="h-4 w-4 text-[#57534E]" />
                         Public profile
-                      </Link>
-                    )}
-
-                    {needsOnboarding && (
-                      <Link
-                        href="/onboarding"
-                        role="menuitem"
-                        className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#ECFAD0]"
-                      >
-                        <Sparkles className="h-4 w-4 text-[#2F5200]" />
-                        Resume onboarding
                       </Link>
                     )}
 
@@ -181,7 +208,7 @@ export function Navbar() {
                       className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF]"
                     >
                       <ShieldCheck className="h-4 w-4 text-[#57534E]" />
-                      Account & verification
+                      Account & security
                     </Link>
                   </div>
 

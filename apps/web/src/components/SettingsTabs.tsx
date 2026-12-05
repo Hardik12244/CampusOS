@@ -16,7 +16,7 @@ export function SettingsTabs() {
     },
     {
       href: "/settings/account",
-      label: "Account & verification",
+      label: "Account & security",
       icon: ShieldCheck,
       active: pathname === "/settings/account",
     },

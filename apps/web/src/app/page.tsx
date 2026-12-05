@@ -16,7 +16,6 @@ import { getServerAuth } from "@/lib/server-auth";
 export default async function HomePage() {
   const auth = await getServerAuth();
   const primaryMembership = auth?.memberships[0];
-  const needsOnboarding = Boolean(auth && !auth.profile?.profileCompletedAt);
   const needsEmailVerification = Boolean(auth && !auth.user.emailVerifiedAt);
 
   return (
@@ -56,28 +55,24 @@ export default async function HomePage() {
               </>
             ) : (
               <>
-                {needsOnboarding ? (
-                  <Link
-                    href="/onboarding"
-                    className="inline-flex h-12 items-center gap-2 rounded-full bg-[#C8F36A] px-6 text-sm font-semibold text-[#171717] border border-[#b4df56] shadow-xs transition-all hover:bg-[#B9E855]"
-                  >
-                    Continue onboarding
-                    <ArrowRight className="h-4 w-4" />
-                  </Link>
-                ) : (
-                  <Link
-                    href={`/profile/${auth.profile?.username}`}
-                    className="inline-flex h-12 items-center gap-2 rounded-full bg-[#171717] px-6 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#2a2a2a]"
-                  >
-                    Open my profile
-                    <ArrowRight className="h-4 w-4" />
-                  </Link>
-                )}
+                <Link
+                  href="/assignments"
+                  className="inline-flex h-12 items-center gap-2 rounded-full bg-[#C8F36A] px-6 text-sm font-semibold text-[#171717] border border-[#b4df56] shadow-xs transition-all hover:bg-[#B9E855]"
+                >
+                  Assignment Marketplace
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+                <Link
+                  href={`/profile/${auth.profile?.username}`}
+                  className="inline-flex h-12 items-center gap-2 rounded-full bg-[#171717] px-6 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#2a2a2a]"
+                >
+                  Open my profile
+                </Link>
                 <Link
                   href="/settings/account"
                   className="inline-flex h-12 items-center gap-2 rounded-full border border-[#E7E5E0] bg-white px-6 text-sm font-medium text-[#171717] shadow-2xs transition-colors hover:bg-[#F4F3EF]"
                 >
-                  Account & verification
+                  Account settings
                 </Link>
               </>
             )}
@@ -99,17 +94,8 @@ export default async function HomePage() {
                       Welcome back, {auth.profile?.fullName}
                     </h2>
                     {primaryMembership && (
-                      <Badge
-                        tone={
-                          primaryMembership.verificationStatus === "VERIFIED"
-                            ? "lime"
-                            : primaryMembership.verificationStatus === "REJECTED"
-                              ? "coral"
-                              : "butter"
-                        }
-                      >
-                        {primaryMembership.college.shortName ?? primaryMembership.college.name} ·{" "}
-                        {primaryMembership.verificationStatus.toLowerCase()}
+                      <Badge tone="sky">
+                        {primaryMembership.college.shortName ?? primaryMembership.college.name}
                       </Badge>
                     )}
                   </div>
@@ -174,8 +160,8 @@ export default async function HomePage() {
                 <div className="mt-4">
                   <h3 className="text-lg font-semibold text-[#171717]">Verified accounts</h3>
                   <p className="mt-1.5 text-sm leading-relaxed text-[#44403C]">
-                    Argon2id passwords, HttpOnly sessions, and single-use verification & reset
-                    links.
+                    Argon2id passwords, HttpOnly sessions, and 6-digit OTP verification & password
+                    reset protection.
                   </p>
                 </div>
               </Card>
@@ -186,9 +172,10 @@ export default async function HomePage() {
                   <CampusCardSticker className="h-14 w-14" />
                 </div>
                 <div className="mt-4">
-                  <h3 className="text-lg font-semibold text-[#171717]">College verification</h3>
+                  <h3 className="text-lg font-semibold text-[#171717]">Campus marketplace</h3>
                   <p className="mt-1.5 text-sm leading-relaxed text-[#44403C]">
-                    Email confirmation and college membership verification stay cleanly separated.
+                    Browse assignment requests, share reference notes, and collaborate inside your
+                    college.
                   </p>
                 </div>
               </Card>
@@ -204,8 +191,8 @@ export default async function HomePage() {
                     </span>
                   </div>
                   <p className="mt-1.5 text-sm font-medium text-[#171717]">
-                    Foundational roles, private account isolation, and verified campus memberships
-                    are live for Phase 3+.
+                    Foundational roles, private account isolation, and assignment marketplace access
+                    are live for CampusOS.
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-xs font-semibold text-[#171717] shadow-2xs">

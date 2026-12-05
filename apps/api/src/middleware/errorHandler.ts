@@ -50,13 +50,18 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   }
 
   if (err instanceof MulterError) {
-    const message =
-      err.code === "LIMIT_FILE_SIZE"
-        ? "Uploaded file exceeds the maximum allowed size"
-        : err.message;
+    let code = "UPLOAD_ERROR";
+    let message = err.message;
+    if (err.code === "LIMIT_FILE_SIZE") {
+      code = "FILE_TOO_LARGE";
+      message = "Uploaded file exceeds the maximum allowed size";
+    } else if (err.code === "LIMIT_FILE_COUNT") {
+      code = "TOO_MANY_FILES";
+      message = "Too many files attached to this request";
+    }
     res.status(400).json({
       error: {
-        code: err.code === "LIMIT_FILE_SIZE" ? "IMAGE_TOO_LARGE" : "UPLOAD_ERROR",
+        code,
         message,
       },
     });

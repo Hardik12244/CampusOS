@@ -1,3 +1,4 @@
+import path from "node:path";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { type Express } from "express";
@@ -25,7 +26,7 @@ export function createApp(): Express {
     cors({
       origin: env.allowedOrigins,
       credentials: true,
-      allowedHeaders: ["Content-Type", "X-CampusOS-Request"],
+      allowedHeaders: ["Content-Type", "X-CampusOS-Request", "X-CampusOS-College-Id"],
     }),
   );
   app.use(express.json({ limit: "1mb" }));
@@ -35,8 +36,8 @@ export function createApp(): Express {
 
   if (env.storageProvider === "local") {
     app.use(
-      "/uploads",
-      express.static(LOCAL_UPLOADS_ROOT, {
+      "/uploads/avatars",
+      express.static(path.join(LOCAL_UPLOADS_ROOT, "avatars"), {
         fallthrough: true,
         index: false,
         setHeaders: (res) => {

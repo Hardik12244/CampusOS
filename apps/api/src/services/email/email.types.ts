@@ -3,6 +3,8 @@ export interface EmailPayload {
   subject: string;
   html: string;
   text: string;
+  /** Development-only console line; never transmitted to production providers or API responses. */
+  devLogLine?: string;
 }
 
 export interface EmailDeliveryResult {

@@ -28,3 +28,19 @@ export function generateOpaqueToken(byteLength = 32): string {
 export function hashToken(rawToken: string): string {
   return crypto.createHash("sha256").update(rawToken, "utf8").digest("hex");
 }
+
+export function generateNumericOtp(digits = 6): string {
+  const max = 10 ** digits;
+  return crypto.randomInt(0, max).toString().padStart(digits, "0");
+}
+
+export function hashOtp(userId: string, otp: string): string {
+  return crypto.createHash("sha256").update(`otp:${userId}:${otp}`, "utf8").digest("hex");
+}
+
+export function timingSafeHexEqual(expectedHex: string, actualHex: string): boolean {
+  if (expectedHex.length !== actualHex.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(Buffer.from(expectedHex, "hex"), Buffer.from(actualHex, "hex"));
+}

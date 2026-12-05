@@ -82,7 +82,8 @@ export async function authenticate(
     !session ||
     session.revokedAt !== null ||
     session.expiresAt <= now ||
-    session.user.accountStatus !== AccountStatus.ACTIVE
+    session.user.accountStatus !== AccountStatus.ACTIVE ||
+    !session.user.emailVerifiedAt
   ) {
     req.auth = undefined;
     next();
@@ -132,32 +133,6 @@ export function requireVerifiedEmail(req: Request, _res: Response, next: NextFun
   next();
 }
 
-export function requireVerifiedCollege(collegeIdParam?: string) {
-  return (req: Request, _res: Response, next: NextFunction): void => {
-    if (!req.auth) {
-      throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
-    }
-
-    const targetCollegeId = collegeIdParam ? req.params[collegeIdParam] : undefined;
-    const hasVerifiedMembership = req.auth.memberships.some((membership) => {
-      if (membership.verificationStatus !== CollegeVerificationStatus.VERIFIED) {
-        return false;
-      }
-      return targetCollegeId ? membership.collegeId === targetCollegeId : true;
-    });
-
-    if (!hasVerifiedMembership) {
-      throw new AppError(
-        403,
-        "COLLEGE_NOT_VERIFIED",
-        "A verified college membership is required for this action",
-      );
-    }
-
-    next();
-  };
-}
-
 export function requirePlatformAdmin(req: Request, _res: Response, next: NextFunction): void {
   if (!req.auth) {
     throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
@@ -201,4 +176,35 @@ export function requireCollegeAdmin(collegeIdParam = "collegeId") {
 
     next();
   };
+}
+
+export function resolveActiveCollege(req: Request): AuthMembership {
+  if (!req.auth) {
+    throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
+  }
+
+  if (req.auth.memberships.length === 0) {
+    throw new AppError(
+      403,
+      "NO_COLLEGE_MEMBERSHIP",
+      "A campus membership is required for this action",
+    );
+  }
+
+  const requestedCollegeId = req.get("x-campusos-college-id")?.trim();
+  if (requestedCollegeId) {
+    const matched = req.auth.memberships.find(
+      (membership) => membership.collegeId === requestedCollegeId,
+    );
+    if (!matched) {
+      throw new AppError(403, "COLLEGE_ACCESS_DENIED", "You do not belong to the selected college");
+    }
+    return matched;
+  }
+
+  return req.auth.memberships[0]!;
+}
+
+export function hasCollegeAccess(auth: AuthContext, collegeId: string): boolean {
+  return auth.memberships.some((membership) => membership.collegeId === collegeId);
 }

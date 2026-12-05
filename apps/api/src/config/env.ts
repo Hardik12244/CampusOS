@@ -49,8 +49,11 @@ const envSchema = z
     SESSION_COOKIE_NAME: z.string().min(1).default("campusos_session"),
     COOKIE_SAME_SITE: z.enum(["lax", "strict", "none"]).default("lax"),
     SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(14),
-    EMAIL_VERIFICATION_TTL_HOURS: z.coerce.number().int().min(1).max(72).default(24),
+    OTP_TTL_MINUTES: z.coerce.number().int().min(1).max(30).default(10),
+    OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(0).max(300).default(60),
+    OTP_MAX_ATTEMPTS: z.coerce.number().int().min(3).max(10).default(5),
     PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(5).max(180).default(30),
+    DEFAULT_PILOT_COLLEGE_SLUG: z.string().trim().toLowerCase().default("bpit"),
 
     EMAIL_PROVIDER: z.enum(["development", "resend"]).default("development"),
     EMAIL_FROM: z.string().min(1).default("CampusOS <onboarding@campusos.local>"),
@@ -67,6 +70,13 @@ const envSchema = z
       .min(1024)
       .max(10 * 1024 * 1024)
       .default(2 * 1024 * 1024),
+    ATTACHMENT_MAX_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1024)
+      .max(20 * 1024 * 1024)
+      .default(5 * 1024 * 1024),
+    ATTACHMENT_MAX_COUNT: z.coerce.number().int().min(1).max(10).default(5),
     S3_ENDPOINT: optionalString,
     S3_REGION: optionalString,
     S3_BUCKET: optionalString,
@@ -75,6 +85,14 @@ const envSchema = z
     S3_PUBLIC_BASE_URL: optionalString,
   })
   .superRefine((data, ctx) => {
+    if (data.NODE_ENV === "production" && data.EMAIL_PROVIDER !== "resend") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["EMAIL_PROVIDER"],
+        message: "Production mode requires EMAIL_PROVIDER=resend with a configured RESEND_API_KEY",
+      });
+    }
+
     if (data.EMAIL_PROVIDER === "resend" && !data.RESEND_API_KEY) {
       ctx.addIssue({
         code: "custom",
@@ -138,13 +156,18 @@ export const env = {
   sessionCookieName: parsed.data.SESSION_COOKIE_NAME,
   cookieSameSite: parsed.data.COOKIE_SAME_SITE,
   sessionTtlDays: parsed.data.SESSION_TTL_DAYS,
-  emailVerificationTtlHours: parsed.data.EMAIL_VERIFICATION_TTL_HOURS,
+  otpTtlMinutes: parsed.data.OTP_TTL_MINUTES,
+  otpResendCooldownSeconds: parsed.data.OTP_RESEND_COOLDOWN_SECONDS,
+  otpMaxAttempts: parsed.data.OTP_MAX_ATTEMPTS,
   passwordResetTtlMinutes: parsed.data.PASSWORD_RESET_TTL_MINUTES,
+  defaultPilotCollegeSlug: parsed.data.DEFAULT_PILOT_COLLEGE_SLUG,
   emailProvider: parsed.data.EMAIL_PROVIDER,
   emailFrom: parsed.data.EMAIL_FROM,
   resendApiKey: parsed.data.RESEND_API_KEY,
   storageProvider: parsed.data.STORAGE_PROVIDER,
   avatarMaxBytes: parsed.data.AVATAR_MAX_BYTES,
+  attachmentMaxBytes: parsed.data.ATTACHMENT_MAX_BYTES,
+  attachmentMaxCount: parsed.data.ATTACHMENT_MAX_COUNT,
   s3: {
     endpoint: parsed.data.S3_ENDPOINT,
     region: parsed.data.S3_REGION ?? "",

@@ -24,28 +24,26 @@ function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-export async function sendVerificationEmail(params: {
+export async function sendVerificationOtpEmail(params: {
   to: string;
-  fullName: string;
-  token: string;
+  otp: string;
 }): Promise<EmailDeliveryResult> {
-  const verifyUrl = `${env.appUrl}/verify-email?token=${encodeURIComponent(params.token)}`;
-  const safeName = escapeHtml(params.fullName);
-  const safeUrl = escapeHtml(verifyUrl);
+  const safeOtp = escapeHtml(params.otp);
+  const ttl = env.otpTtlMinutes;
 
   return emailAdapter.send({
     to: params.to,
-    subject: "Verify your email for CampusOS",
-    text: `Hi ${params.fullName},\n\nVerify your CampusOS email address using the link below (expires in ${env.emailVerificationTtlHours} hours):\n${verifyUrl}\n\nIf you did not create a CampusOS account, you can ignore this email.`,
+    subject: `${params.otp} is your CampusOS verification code`,
+    devLogLine: `[DEV OTP] Email: ${params.to} | OTP: ${params.otp} | Expires in: ${ttl} minutes`,
+    text: `Your CampusOS verification code is: ${params.otp}\n\nThis code expires in ${ttl} minutes.\n\nIf you did not create a CampusOS account, you can ignore this email.`,
     html: `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #171717; max-width: 520px; margin: 0 auto; padding: 24px;">
         <h2 style="font-size: 20px; margin-bottom: 12px;">Verify your CampusOS email</h2>
-        <p style="line-height: 1.6; color: #404040;">Hi ${safeName},</p>
-        <p style="line-height: 1.6; color: #404040;">Confirm your email address to activate verification on your CampusOS account. This link expires in ${env.emailVerificationTtlHours} hours.</p>
-        <p style="margin: 24px 0;">
-          <a href="${safeUrl}" style="display: inline-block; background: #171717; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 999px; font-weight: 600;">Verify email</a>
-        </p>
-        <p style="font-size: 13px; color: #737373; word-break: break-all;">Or copy this link: ${safeUrl}</p>
+        <p style="line-height: 1.6; color: #404040;">Enter the 6-digit verification code below to activate your CampusOS account. This code expires in ${ttl} minutes.</p>
+        <div style="margin: 24px 0; padding: 16px 24px; background: #FAFAF8; border: 1px solid #E7E5E0; border-radius: 16px; text-align: center; font-size: 32px; font-weight: 700; letter-spacing: 0.28em; color: #171717;">
+          ${safeOtp}
+        </div>
+        <p style="font-size: 13px; color: #737373;">If you did not request this code, you can safely ignore this email.</p>
       </div>
     `,
   });
@@ -63,6 +61,7 @@ export async function sendPasswordResetEmail(params: {
   return emailAdapter.send({
     to: params.to,
     subject: "Reset your CampusOS password",
+    devLogLine: `[DEV RESET] Email: ${params.to} | Link: ${resetUrl} | Expires in: ${env.passwordResetTtlMinutes} minutes`,
     text: `Hi ${params.fullName},\n\nReset your CampusOS password using the link below (expires in ${env.passwordResetTtlMinutes} minutes):\n${resetUrl}\n\nIf you did not request a password reset, you can safely ignore this email.`,
     html: `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #171717; max-width: 520px; margin: 0 auto; padding: 24px;">

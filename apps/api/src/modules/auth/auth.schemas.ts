@@ -3,6 +3,7 @@ import { z } from "zod";
 export const RESERVED_USERNAMES = new Set([
   "admin",
   "api",
+  "assignments",
   "auth",
   "colleges",
   "forgot-password",
@@ -10,6 +11,7 @@ export const RESERVED_USERNAMES = new Set([
   "login",
   "logout",
   "me",
+  "my-requests",
   "onboarding",
   "profile",
   "profiles",
@@ -43,17 +45,20 @@ export const usernameSchema = z
 
 export const registerSchema = z
   .object({
-    fullName: z
-      .string()
-      .trim()
-      .min(2, "Full name must be at least 2 characters")
-      .max(80, "Full name must be at most 80 characters"),
     email: z.string().trim().toLowerCase().email("Please enter a valid email address").max(255),
     password: passwordSchema,
-    collegeId: z.string().trim().min(1, "Please select your college"),
-    username: usernameSchema.optional(),
+    confirmPassword: z.string().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.confirmPassword !== undefined && data.confirmPassword !== data.password) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["confirmPassword"],
+        message: "Passwords do not match",
+      });
+    }
+  });
 
 export const loginSchema = z
   .object({
@@ -64,7 +69,17 @@ export const loginSchema = z
 
 export const verifyEmailSchema = z
   .object({
-    token: z.string().trim().min(10, "Invalid verification token"),
+    email: z.string().trim().toLowerCase().email("Please enter a valid email address").max(255),
+    otp: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, "Please enter the 6-digit verification code"),
+  })
+  .strict();
+
+export const resendVerificationSchema = z
+  .object({
+    email: z.string().trim().toLowerCase().email("Please enter a valid email address").max(255),
   })
   .strict();
 

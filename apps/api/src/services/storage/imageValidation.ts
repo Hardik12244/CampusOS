@@ -1,9 +1,15 @@
+import path from "node:path";
 import { env } from "../../config/env.js";
 import { AppError } from "../../middleware/errorHandler.js";
 
 export interface ValidatedImage {
   ext: "jpg" | "png" | "webp";
   mimeType: "image/jpeg" | "image/png" | "image/webp";
+}
+
+export interface ValidatedAttachment {
+  ext: "pdf" | "jpg" | "png" | "webp";
+  mimeType: "application/pdf" | "image/jpeg" | "image/png" | "image/webp";
 }
 
 function detectImageType(buffer: Buffer): ValidatedImage | null {
@@ -40,6 +46,13 @@ function detectImageType(buffer: Buffer): ValidatedImage | null {
   return null;
 }
 
+function detectPdfType(buffer: Buffer): boolean {
+  if (buffer.length < 5) {
+    return false;
+  }
+  return buffer.subarray(0, 5).toString("ascii") === "%PDF-";
+}
+
 export function validateAvatarBuffer(buffer: Buffer, declaredMime?: string): ValidatedImage {
   if (!buffer || buffer.length === 0) {
     throw new AppError(400, "INVALID_IMAGE", "Uploaded image file is empty");
@@ -72,4 +85,83 @@ export function validateAvatarBuffer(buffer: Buffer, declaredMime?: string): Val
   }
 
   return detected;
+}
+
+export function validateAttachmentBuffer(
+  buffer: Buffer,
+  declaredMime?: string,
+): ValidatedAttachment {
+  if (!buffer || buffer.length === 0) {
+    throw new AppError(400, "INVALID_ATTACHMENT", "Uploaded attachment file is empty");
+  }
+
+  if (buffer.length > env.attachmentMaxBytes) {
+    const maxMb = Math.max(1, Math.floor(env.attachmentMaxBytes / (1024 * 1024)));
+    throw new AppError(
+      400,
+      "ATTACHMENT_TOO_LARGE",
+      `Each attachment must be ${maxMb} MB or smaller`,
+    );
+  }
+
+  const normalizedDeclared = declaredMime?.toLowerCase().trim();
+  const allowedDeclared = new Set([
+    "application/pdf",
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/webp",
+  ]);
+  if (normalizedDeclared && !allowedDeclared.has(normalizedDeclared)) {
+    throw new AppError(
+      400,
+      "UNSUPPORTED_ATTACHMENT_TYPE",
+      "Only PDF, JPEG, PNG, and WebP attachments are allowed",
+    );
+  }
+
+  if (detectPdfType(buffer)) {
+    if (normalizedDeclared && normalizedDeclared !== "application/pdf") {
+      throw new AppError(
+        400,
+        "UNSUPPORTED_ATTACHMENT_TYPE",
+        "Attachment content does not match declared file type",
+      );
+    }
+    return { ext: "pdf", mimeType: "application/pdf" };
+  }
+
+  const detectedImage = detectImageType(buffer);
+  if (detectedImage) {
+    if (
+      normalizedDeclared &&
+      normalizedDeclared !== detectedImage.mimeType &&
+      !(normalizedDeclared === "image/jpg" && detectedImage.mimeType === "image/jpeg")
+    ) {
+      throw new AppError(
+        400,
+        "UNSUPPORTED_ATTACHMENT_TYPE",
+        "Attachment content does not match declared file type",
+      );
+    }
+    return detectedImage;
+  }
+
+  throw new AppError(
+    400,
+    "UNSUPPORTED_ATTACHMENT_TYPE",
+    "Only valid PDF, JPEG, PNG, and WebP files are allowed",
+  );
+}
+
+export function sanitizeOriginalFilename(rawName: string): string {
+  const baseName = path.basename(rawName || "attachment");
+  const cleaned = baseName
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x1f\x7f"\\/:*?<>|]/g, "_")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const safe = cleaned || "attachment";
+  return safe.slice(0, 120);
 }

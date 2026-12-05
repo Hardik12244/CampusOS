@@ -11,7 +11,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { CollegeSelector } from "@/components/CollegeSelector";
 import { SettingsTabs } from "@/components/SettingsTabs";
@@ -31,27 +31,14 @@ import {
   type MembershipItem,
 } from "@/lib/api";
 
-interface VerificationOptionsResponse {
-  college: { id: string; name: string; slug: string; shortName: string | null };
-  verificationOptions: {
-    emailDomainVerificationAvailable: boolean;
-    allowedEmailDomains: string[];
-    manualVerificationPlanned: boolean;
-    note: string;
-  };
-}
-
 export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionData }) {
   const router = useRouter();
   const { auth, setAuth, refreshAuth } = useAuth();
   const { showToast } = useToast();
 
   const currentAuth = auth ?? initialAuth;
-  const primaryMembership = currentAuth.memberships[0];
 
   const [resendingEmail, setResendingEmail] = useState(false);
-  const [verificationOptions, setVerificationOptions] =
-    useState<VerificationOptionsResponse | null>(null);
 
   const [addCollegeOpen, setAddCollegeOpen] = useState(false);
   const [pickedCollege, setPickedCollege] = useState<CollegeSummary | null>(null);
@@ -64,27 +51,6 @@ export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionD
 
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
   const [loggingOutAll, setLoggingOutAll] = useState(false);
-
-  useEffect(() => {
-    if (!primaryMembership) return;
-    let active = true;
-    async function loadOptions() {
-      try {
-        const data = await apiRequest<VerificationOptionsResponse>(
-          `/api/colleges/${primaryMembership!.collegeId}/verification-options`,
-        );
-        if (active) {
-          setVerificationOptions(data);
-        }
-      } catch {
-        // Ignore non-critical metadata error
-      }
-    }
-    void loadOptions();
-    return () => {
-      active = false;
-    };
-  }, [primaryMembership]);
 
   async function handleResendVerification() {
     setResendingEmail(true);
@@ -197,7 +163,7 @@ export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionD
         <div>
           <h1 className="text-3xl font-semibold tracking-tight text-[#171717]">Settings</h1>
           <p className="mt-1 text-sm text-[#57534E]">
-            Manage your email verification, college membership status, and account security.
+            Manage your email, campus membership, and account security.
           </p>
         </div>
 
@@ -241,16 +207,16 @@ export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionD
           </div>
         </Card>
 
-        {/* College Verification */}
+        {/* Campus Membership */}
         <Card padding="lg">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <div className="flex items-center gap-2">
                 <Building2 className="h-4 w-4 text-[#57534E]" />
-                <h2 className="text-lg font-semibold text-[#171717]">College verification</h2>
+                <h2 className="text-lg font-semibold text-[#171717]">Campus membership</h2>
               </div>
               <p className="mt-1 text-sm text-[#57534E]">
-                College verification is tracked separately from email verification.
+                Your campus determines which student marketplace requests you see and post.
               </p>
             </div>
             <Button variant="secondary" size="sm" onClick={() => setAddCollegeOpen(true)}>
@@ -279,31 +245,10 @@ export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionD
                   </p>
                 </div>
 
-                <Badge
-                  tone={
-                    membership.verificationStatus === "VERIFIED"
-                      ? "lime"
-                      : membership.verificationStatus === "REJECTED"
-                        ? "coral"
-                        : "butter"
-                  }
-                >
-                  {membership.verificationStatus === "VERIFIED"
-                    ? "Verified member"
-                    : membership.verificationStatus === "REJECTED"
-                      ? "Verification rejected"
-                      : "Pending verification"}
-                </Badge>
+                <Badge tone="lime">Active</Badge>
               </div>
             ))}
           </div>
-
-          {verificationOptions && (
-            <div className="mt-4 rounded-2xl border border-[#CDE4FE] bg-[#E9F4FF] p-4 text-xs leading-relaxed text-[#17406B]">
-              <strong>Verification status note:</strong>{" "}
-              {verificationOptions.verificationOptions.note}
-            </div>
-          )}
         </Card>
 
         {/* Password Change */}
@@ -385,7 +330,7 @@ export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionD
         open={addCollegeOpen}
         onClose={() => setAddCollegeOpen(false)}
         title="Select a college"
-        description="Choose a college to associate with your account. Verification remains pending until confirmed."
+        description="Choose a college campus to associate with your account."
       >
         <div className="space-y-4">
           <CollegeSelector

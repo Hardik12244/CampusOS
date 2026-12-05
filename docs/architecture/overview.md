@@ -4,12 +4,12 @@ CampusOS is organized as a **pnpm workspace monorepo** with strict separation be
 
 ## Workspace Packages
 
-| Package               | Path                | Responsibility                                                                                                 |
-| --------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `@campus-os/web`      | `apps/web`          | Next.js App Router UI, Geist typography, pastel startup design system, auth/onboarding/profile/settings pages. |
-| `@campus-os/api`      | `apps/api`          | Express 5 REST API, Argon2id auth, HttpOnly sessions, CSRF protection, rate limiting, email/storage adapters.  |
-| `@campus-os/database` | `packages/database` | Prisma 7 schema, migrations, `pg` pool + `@prisma/adapter-pg` client, and college seed scripts.                |
-| `@campus-os/config`   | `packages/config`   | Shared strict `tsconfig` presets and shared ESLint 9 flat configuration.                                       |
+| Package               | Path                | Responsibility                                                                                                          |
+| --------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `@campus-os/web`      | `apps/web`          | Next.js App Router UI, Geist typography, pastel startup design system, OTP auth, marketplace, profile & settings pages. |
+| `@campus-os/api`      | `apps/api`          | Express 5 REST API, Argon2id auth, HttpOnly sessions, CSRF protection, rate limiting, email/storage adapters.           |
+| `@campus-os/database` | `packages/database` | Prisma 7 schema, migrations, `pg` pool + `@prisma/adapter-pg` client, and college seed scripts.                         |
+| `@campus-os/config`   | `packages/config`   | Shared strict `tsconfig` presets and shared ESLint 9 flat configuration.                                                |
 
 ## Component Interaction
 
@@ -49,3 +49,8 @@ Browser / Client
 4. **Backend-enforced authorization:**
    - Middleware enforces `requireAuth`, `requireVerifiedEmail`, `requireVerifiedCollege`, `requirePlatformAdmin`, and college-scoped `requireCollegeAdmin(collegeIdParam)`.
    - Client requests cannot set `role`, `platformRole`, or `verificationStatus`.
+
+5. **Assignment Services Marketplace & Multi-College Isolation (Phase 3):**
+   - `AssignmentRequest` and `AssignmentAttachment` are strictly scoped to the user's verified `CollegeMembership` (`resolveActiveVerifiedCollege`).
+   - Students cannot browse, inspect, or download attachments for requests belonging to another college, and unverified members cannot access marketplace routes.
+   - Public avatars (`/uploads/avatars/...`) remain separated from private assignment attachments (`assignments/...`), which are never exposed via static filesystem routes and are served exclusively through `GET /api/assignment-requests/:id/attachments/:attachmentId` after parent-request authorization.

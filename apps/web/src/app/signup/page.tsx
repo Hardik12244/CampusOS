@@ -1,11 +1,9 @@
 "use client";
 
-import { ArrowRight, Sparkles } from "lucide-react";
+import { ArrowRight, KeyRound, MailCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { useAuth } from "@/components/AuthProvider";
-import { CollegeSelector } from "@/components/CollegeSelector";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -13,27 +11,23 @@ import { FormField } from "@/components/ui/FormField";
 import { SparkSticker } from "@/components/ui/Illustrations";
 import { Input } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/Toast";
-import {
-  ApiClientError,
-  apiRequest,
-  type AuthSessionData,
-  type CollegeSummary,
-  type EmailDeliveryInfo,
-} from "@/lib/api";
+import { ApiClientError, apiRequest, type EmailDeliveryInfo } from "@/lib/api";
 
-interface RegisterResponse extends AuthSessionData {
+interface RegisterResponse {
+  message: string;
+  email: string;
+  collegeAssigned: boolean;
+  collegeName: string | null;
   emailDelivery: EmailDeliveryInfo;
 }
 
 export default function SignupPage() {
   const router = useRouter();
-  const { setAuth } = useAuth();
   const { showToast } = useToast();
 
-  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [selectedCollege, setSelectedCollege] = useState<CollegeSummary | null>(null);
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -41,8 +35,9 @@ export default function SignupPage() {
     event.preventDefault();
     setFormError(null);
 
-    if (!selectedCollege) {
-      setFormError("Please select your college before creating your account.");
+    const normalizedEmail = email.trim().toLowerCase();
+    if (password !== confirmPassword) {
+      setFormError("Passwords do not match. Please enter the same password twice.");
       return;
     }
 
@@ -51,29 +46,23 @@ export default function SignupPage() {
       const data = await apiRequest<RegisterResponse>("/api/auth/register", {
         method: "POST",
         body: {
-          fullName: fullName.trim(),
-          email: email.trim(),
+          email: normalizedEmail,
           password,
-          collegeId: selectedCollege.id,
+          confirmPassword,
         },
-      });
-
-      setAuth({
-        user: data.user,
-        profile: data.profile,
-        memberships: data.memberships,
       });
 
       showToast({
         tone: "success",
-        title: "Account created",
+        title: "Verification code sent",
         description: data.emailDelivery.delivered
-          ? "Check your inbox for your verification link."
-          : "Development mode: check the API console for your verification link.",
+          ? "Check your inbox for the 6-digit OTP code."
+          : "Development mode: check the API server terminal logs for your 6-digit OTP.",
       });
 
-      router.push(`/verify-email?provider=${data.emailDelivery.provider}`);
-      router.refresh();
+      router.push(
+        `/verify-email?email=${encodeURIComponent(data.email)}&provider=${data.emailDelivery.provider}`,
+      );
     } catch (error) {
       if (error instanceof ApiClientError) {
         const firstDetail = error.details?.[0]?.message;
@@ -91,39 +80,42 @@ export default function SignupPage() {
       <div className="mx-auto grid max-w-5xl items-start gap-8 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-5 lg:pt-6">
           <Badge tone="lime">
-            <Sparkles className="h-3.5 w-3.5" />
-            Student Signup
+            <KeyRound className="h-3.5 w-3.5" />
+            Quick Student Signup
           </Badge>
           <h1 className="text-4xl font-semibold tracking-tight text-[#171717]">
-            Join your campus on CampusOS.
+            Join CampusOS in under a minute.
           </h1>
           <p className="text-base leading-relaxed text-[#57534E]">
-            Create your student account, verify your email address, and set up a profile made for
-            real campus connections.
+            Enter your college email and password, verify with a 6-digit OTP code, and log straight
+            into your campus workspace.
           </p>
 
           <Card tone="lavender" padding="md">
             <div className="flex items-start gap-3">
               <SparkSticker className="h-8 w-8 shrink-0" />
               <div>
-                <p className="text-sm font-semibold text-[#171717]">
-                  Email & college verification stay separate
-                </p>
+                <p className="text-sm font-semibold text-[#171717]">No long setup forms</p>
                 <p className="mt-1 text-xs leading-relaxed text-[#44403C]">
-                  Verifying your email confirms your inbox. College verification confirms campus
-                  membership through configured college domains or upcoming campus review.
+                  Your campus membership is assigned automatically on the server, and optional
+                  profile details can be updated anytime later in Account Settings.
                 </p>
               </div>
             </div>
           </Card>
+
+          <div className="flex items-center gap-2.5 px-1 text-xs text-[#57534E]">
+            <MailCheck className="h-4 w-4 text-[#2F5200]" />
+            <span>6-digit OTP verification keeps unverified accounts out of CampusOS.</span>
+          </div>
         </div>
 
         <Card className="lg:col-span-7" padding="lg">
           <form onSubmit={(event) => void handleSubmit(event)} className="space-y-5">
             <div>
-              <h2 className="text-xl font-semibold text-[#171717]">Create your account</h2>
+              <h2 className="text-xl font-semibold text-[#171717]">Create your student account</h2>
               <p className="mt-1 text-sm text-[#57534E]">
-                Already have an account?{" "}
+                Already verified?{" "}
                 <Link
                   href="/login"
                   className="font-semibold text-[#171717] underline underline-offset-4"
@@ -142,30 +134,17 @@ export default function SignupPage() {
               </div>
             )}
 
-            <FormField id="signup-name" label="Full name">
-              <Input
-                id="signup-name"
-                value={fullName}
-                onChange={(event) => setFullName(event.target.value)}
-                placeholder="e.g. Aarav Sharma"
-                autoComplete="name"
-                required
-                minLength={2}
-                maxLength={80}
-              />
-            </FormField>
-
             <FormField
               id="signup-email"
-              label="Email address"
-              helperText="Use your college email if available, or your personal email to get started."
+              label="College email address"
+              helperText="Use your college email address so CampusOS can match your campus."
             >
               <Input
                 id="signup-email"
                 type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
-                placeholder="you@college.edu"
+                placeholder="you@bpitindia.com"
                 autoComplete="email"
                 required
               />
@@ -188,16 +167,21 @@ export default function SignupPage() {
               />
             </FormField>
 
-            <div className="pt-1">
-              <CollegeSelector
-                selectedCollegeId={selectedCollege?.id ?? ""}
-                onSelect={setSelectedCollege}
-                onClear={() => setSelectedCollege(null)}
+            <FormField id="signup-confirm-password" label="Confirm password">
+              <Input
+                id="signup-confirm-password"
+                type="password"
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+                placeholder="Re-enter your password"
+                autoComplete="new-password"
+                required
+                minLength={8}
               />
-            </div>
+            </FormField>
 
             <Button type="submit" variant="lime" size="lg" loading={submitting} className="w-full">
-              Create account & verify email
+              Continue to OTP verification
               <ArrowRight className="h-4 w-4" />
             </Button>
           </form>

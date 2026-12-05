@@ -2,7 +2,7 @@
 
 **One platform. Everything happening inside your college.**
 
-CampusOS is a college-exclusive student platform. Phases 1 and 2 establish the monorepo foundation, Neon PostgreSQL + Prisma 7 database layer, Argon2id cookie-based authentication, email verification, college selection & verification separation, student onboarding, avatar uploads, public student profiles, and backend-enforced authorization.
+CampusOS is a college-exclusive student platform. Phases 1, 2, and 3 establish the monorepo foundation, Neon PostgreSQL + Prisma 7 database layer, Argon2id cookie-based authentication, 6-digit OTP email verification, server-controlled college verification separation, avatar uploads, public student profiles, backend-enforced authorization, and the **Assignment Services Marketplace Foundation** (request creation, private attachment handling, multi-college-isolated discovery, editing, status lifecycle, and soft deletion).
 
 ---
 
@@ -23,9 +23,9 @@ CampusOS/
 │   ├── web/                          # Next.js App Router frontend
 │   │   └── src/
 │   │       ├── app/                  # /, /signup, /login, /verify-email, /forgot-password,
-│   │       │                         # /reset-password, /onboarding, /profile/[username],
-│   │       │                         # /settings/profile, /settings/account
-│   │       ├── components/           # Shared UI design system, Navbar, OnboardingWizard, forms
+│   │       │                         # /reset-password, /profile/[username],
+│   │       │                         # /settings/profile, /settings/account, /assignments
+│   │       ├── components/           # Shared UI design system, Navbar, marketplace & settings forms
 │   │       └── lib/                  # Public env validation, API client, SSR auth helpers
 │   └── api/                          # Express REST API
 │       └── src/
@@ -62,8 +62,9 @@ cp .env.example .env
 
 Set `DATABASE_URL` in `.env` (pointing to your Neon PostgreSQL branch or local Docker PostgreSQL).
 
-- **Local Development Email:** `EMAIL_PROVIDER=development` logs verification and password reset URLs directly to the API server console (never pretending external delivery). For real email delivery, configure `EMAIL_PROVIDER=resend` and `RESEND_API_KEY`.
-- **Local Development Storage:** `STORAGE_PROVIDER=local` stores validated JPEG/PNG/WebP avatars in `apps/api/uploads/avatars` and serves them at `/uploads/...`. For production, configure `STORAGE_PROVIDER=s3`.
+- **Local Development Email:** `EMAIL_PROVIDER=development` prints 6-digit OTP codes (`[DEV OTP] Email: <email> | OTP: <otp> | Expires in: <N> minutes`) and password reset URLs directly to the API server console (never returning OTPs in API responses or browser logs). For production (`NODE_ENV=production`), `EMAIL_PROVIDER=resend` and `RESEND_API_KEY` are required at startup.
+- **Local Development Storage:** `STORAGE_PROVIDER=local` stores validated JPEG/PNG/WebP avatars in `apps/api/uploads/avatars` (served at `/uploads/avatars/...`) and private assignment attachments in `apps/api/uploads/assignments` (served exclusively through access-controlled API endpoints, never via static URLs). For production, configure `STORAGE_PROVIDER=s3`.
+- **Attachment Limits:** `ATTACHMENT_MAX_BYTES` (default `5242880`, 5 MB) and `ATTACHMENT_MAX_COUNT` (default `5`) control assignment reference file uploads (PDF, JPEG, PNG, WebP).
 
 ### 3. Apply Migrations & Seed Initial College
 

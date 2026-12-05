@@ -11,19 +11,22 @@ import {
   type Profile,
 } from "@campus-os/database";
 import { env } from "../../config/env.js";
-import { AppError } from "../../middleware/errorHandler.js";
 import type { AuthContext } from "../../middleware/auth.js";
-import {
-  generateOpaqueToken,
-  hashPassword,
-  hashToken,
-  verifyPassword,
-} from "../../utils/crypto.js";
+import { AppError } from "../../middleware/errorHandler.js";
 import {
   sendPasswordResetEmail,
-  sendVerificationEmail,
+  sendVerificationOtpEmail,
 } from "../../services/email/email.service.js";
 import type { EmailDeliveryResult } from "../../services/email/email.types.js";
+import {
+  generateNumericOtp,
+  generateOpaqueToken,
+  hashOtp,
+  hashPassword,
+  hashToken,
+  timingSafeHexEqual,
+  verifyPassword,
+} from "../../utils/crypto.js";
 import { RESERVED_USERNAMES } from "./auth.schemas.js";
 
 // Precomputed dummy Argon2id hash used to equalize login timing when account does not exist.
@@ -128,21 +131,33 @@ function getSessionExpiry(): Date {
   return new Date(Date.now() + env.sessionTtlDays * 24 * 60 * 60 * 1000);
 }
 
-function getVerificationExpiry(): Date {
-  return new Date(Date.now() + env.emailVerificationTtlHours * 60 * 60 * 1000);
+function getOtpExpiry(): Date {
+  return new Date(Date.now() + env.otpTtlMinutes * 60 * 1000);
 }
 
 function getPasswordResetExpiry(): Date {
   return new Date(Date.now() + env.passwordResetTtlMinutes * 60 * 1000);
 }
 
-function buildBaseUsername(fullName: string, email: string): string {
-  const rawBase = fullName
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .slice(0, 20);
+function deriveDefaultDisplayName(email: string): string {
+  const localPart = email.split("@")[0] ?? "";
+  const tokens = localPart
+    .split(/[._-]+/)
+    .map((part) => part.replace(/[^a-zA-Z0-9]/g, ""))
+    .filter((part) => part.length > 0 && !/^\d+$/.test(part));
 
+  if (tokens.length === 0) {
+    return "CampusOS Student";
+  }
+
+  return tokens
+    .slice(0, 3)
+    .map((token) => `${token.charAt(0).toUpperCase()}${token.slice(1).toLowerCase()}`)
+    .join(" ")
+    .slice(0, 80);
+}
+
+function buildBaseUsername(email: string): string {
   const fallback = email
     .split("@")[0]
     ?.toLowerCase()
@@ -150,10 +165,7 @@ function buildBaseUsername(fullName: string, email: string): string {
     .replace(/^_+|_+$/g, "")
     .slice(0, 20);
 
-  let candidate = rawBase.length >= 3 ? rawBase : (fallback ?? "student");
-  if (candidate.length < 3) {
-    candidate = `student_${candidate}`;
-  }
+  let candidate = fallback && fallback.length >= 3 ? fallback : `student_${fallback || "user"}`;
   if (!/^[a-z0-9]/.test(candidate)) {
     candidate = `u_${candidate}`;
   }
@@ -163,9 +175,9 @@ function buildBaseUsername(fullName: string, email: string): string {
   return candidate.slice(0, 24);
 }
 
-async function generateUniqueUsername(fullName: string, email: string): Promise<string> {
+async function generateUniqueUsername(email: string): Promise<string> {
   const prisma = getPrismaClient();
-  const base = buildBaseUsername(fullName, email);
+  const base = buildBaseUsername(email);
 
   const existingBase = await prisma.profile.findUnique({
     where: { username: base },
@@ -190,24 +202,43 @@ async function generateUniqueUsername(fullName: string, email: string): Promise<
   return `student_${crypto.randomBytes(4).toString("hex")}`;
 }
 
+async function resolveServerControlledCollege(email: string): Promise<College | null> {
+  const prisma = getPrismaClient();
+  const emailDomain = email.split("@")[1]?.toLowerCase() ?? "";
+
+  if (emailDomain) {
+    const domainMatch = await prisma.collegeEmailDomain.findFirst({
+      where: {
+        domain: emailDomain,
+        isActive: true,
+        college: { isActive: true },
+      },
+      include: { college: true },
+    });
+
+    if (domainMatch) {
+      return domainMatch.college;
+    }
+  }
+
+  if (env.defaultPilotCollegeSlug) {
+    return prisma.college.findFirst({
+      where: { slug: env.defaultPilotCollegeSlug, isActive: true },
+    });
+  }
+
+  return null;
+}
+
 export interface SessionMeta {
   userAgent?: string;
   ipAddress?: string;
 }
 
-export async function registerStudent(
-  input: {
-    fullName: string;
-    email: string;
-    password: string;
-    collegeId: string;
-    username?: string;
-  },
-  meta: SessionMeta,
-): Promise<{
-  auth: SanitizedAuthPayload;
-  sessionToken: string;
-  sessionExpiresAt: Date;
+export async function registerStudent(input: { email: string; password: string }): Promise<{
+  email: string;
+  collegeAssigned: boolean;
+  collegeName: string | null;
   emailDelivery: EmailDeliveryResult;
 }> {
   const prisma = getPrismaClient();
@@ -221,105 +252,68 @@ export async function registerStudent(
     throw new AppError(409, "EMAIL_ALREADY_EXISTS", "An account with this email already exists");
   }
 
-  const college = await prisma.college.findFirst({
-    where: { id: input.collegeId, isActive: true },
-  });
-  if (!college) {
-    throw new AppError(400, "INVALID_COLLEGE", "Selected college was not found or is inactive");
-  }
-
-  let resolvedUsername: string;
-  if (input.username) {
-    const existingUsername = await prisma.profile.findUnique({
-      where: { username: input.username },
-      select: { id: true },
-    });
-    if (existingUsername) {
-      throw new AppError(409, "USERNAME_TAKEN", "This username is already taken");
-    }
-    resolvedUsername = input.username;
-  } else {
-    resolvedUsername = await generateUniqueUsername(input.fullName, normalizedEmail);
-  }
-
+  const assignedCollege = await resolveServerControlledCollege(normalizedEmail);
+  const defaultDisplayName = deriveDefaultDisplayName(normalizedEmail);
+  const generatedUsername = await generateUniqueUsername(normalizedEmail);
   const passwordHash = await hashPassword(input.password);
-  const rawSessionToken = generateOpaqueToken(32);
-  const sessionTokenHash = hashToken(rawSessionToken);
-  const sessionExpiresAt = getSessionExpiry();
 
-  const rawVerifyToken = generateOpaqueToken(32);
-  const verifyTokenHash = hashToken(rawVerifyToken);
-  const verifyExpiresAt = getVerificationExpiry();
+  const userId = `usr_${crypto.randomBytes(12).toString("hex")}`;
+  const rawOtp = generateNumericOtp(6);
+  const otpHash = hashOtp(userId, rawOtp);
+  const otpExpiresAt = getOtpExpiry();
 
-  const created = await prisma.$transaction(async (tx) => {
-    const user = await tx.user.create({
+  await prisma.$transaction(async (tx) => {
+    await tx.user.create({
       data: {
+        id: userId,
         email: normalizedEmail,
         passwordHash,
         emailVerifiedAt: null,
         accountStatus: AccountStatus.ACTIVE,
         platformRole: PlatformRole.USER,
       },
-      select: {
-        id: true,
-        email: true,
-        emailVerifiedAt: true,
-        accountStatus: true,
-        platformRole: true,
-        createdAt: true,
+    });
+
+    await tx.profile.create({
+      data: {
+        userId,
+        fullName: defaultDisplayName,
+        username: generatedUsername,
       },
     });
 
-    const profile = await tx.profile.create({
-      data: {
-        userId: user.id,
-        fullName: input.fullName,
-        username: resolvedUsername,
-      },
-    });
-
-    const membership = await tx.collegeMembership.create({
-      data: {
-        userId: user.id,
-        collegeId: college.id,
-        role: CollegeRole.STUDENT,
-        verificationStatus: CollegeVerificationStatus.PENDING,
-        verifiedAt: null,
-      },
-      include: { college: true },
-    });
-
-    await tx.session.create({
-      data: {
-        userId: user.id,
-        tokenHash: sessionTokenHash,
-        expiresAt: sessionExpiresAt,
-        userAgent: meta.userAgent ?? null,
-        ipAddress: meta.ipAddress ?? null,
-      },
-    });
+    if (assignedCollege) {
+      await tx.collegeMembership.create({
+        data: {
+          userId,
+          collegeId: assignedCollege.id,
+          role: CollegeRole.STUDENT,
+          // Membership starts PENDING; OTP verification upgrades ONLY if CollegeEmailDomain matches.
+          verificationStatus: CollegeVerificationStatus.PENDING,
+          verifiedAt: null,
+        },
+      });
+    }
 
     await tx.emailVerificationToken.create({
       data: {
-        userId: user.id,
-        tokenHash: verifyTokenHash,
-        expiresAt: verifyExpiresAt,
+        userId,
+        tokenHash: otpHash,
+        attemptCount: 0,
+        expiresAt: otpExpiresAt,
       },
     });
-
-    return { user, profile, memberships: [membership] };
   });
 
-  const emailDelivery = await sendVerificationEmail({
-    to: created.user.email,
-    fullName: created.profile.fullName,
-    token: rawVerifyToken,
+  const emailDelivery = await sendVerificationOtpEmail({
+    to: normalizedEmail,
+    otp: rawOtp,
   });
 
   return {
-    auth: sanitizeAuthPayload(created),
-    sessionToken: rawSessionToken,
-    sessionExpiresAt,
+    email: normalizedEmail,
+    collegeAssigned: Boolean(assignedCollege),
+    collegeName: assignedCollege?.name ?? null,
     emailDelivery,
   };
 }
@@ -358,6 +352,14 @@ export async function loginStudent(
 
   if (userRecord.accountStatus !== AccountStatus.ACTIVE) {
     throw new AppError(403, "ACCOUNT_INACTIVE", "This account is currently suspended or inactive");
+  }
+
+  if (!userRecord.emailVerifiedAt) {
+    throw new AppError(
+      403,
+      "EMAIL_NOT_VERIFIED",
+      "Please verify your email address with your OTP before logging in",
+    );
   }
 
   const rawSessionToken = generateOpaqueToken(32);
@@ -408,58 +410,95 @@ export async function logoutAllSessions(userId: string): Promise<void> {
   });
 }
 
-export async function verifyEmailToken(rawToken: string): Promise<{
+export async function verifyEmailOtp(input: { email: string; otp: string }): Promise<{
   emailVerifiedAt: Date;
   collegeVerifiedCount: number;
 }> {
   const prisma = getPrismaClient();
-  const tokenHash = hashToken(rawToken);
+  const normalizedEmail = input.email.trim().toLowerCase();
   const now = new Date();
 
-  const tokenRecord = await prisma.emailVerificationToken.findUnique({
-    where: { tokenHash },
-    include: {
-      user: {
-        select: {
-          id: true,
-          email: true,
-          emailVerifiedAt: true,
-          accountStatus: true,
-        },
-      },
+  const user = await prisma.user.findUnique({
+    where: { email: normalizedEmail },
+    select: {
+      id: true,
+      email: true,
+      emailVerifiedAt: true,
+      accountStatus: true,
     },
   });
 
-  if (!tokenRecord) {
-    throw new AppError(400, "INVALID_VERIFICATION_TOKEN", "Verification link is invalid");
+  if (!user || user.accountStatus !== AccountStatus.ACTIVE) {
+    throw new AppError(400, "INVALID_OTP", "Invalid or expired verification code");
   }
 
-  if (tokenRecord.usedAt !== null) {
+  if (user.emailVerifiedAt) {
     throw new AppError(
       400,
-      "VERIFICATION_TOKEN_USED",
-      "This verification link has already been used",
+      "EMAIL_ALREADY_VERIFIED",
+      "Your email address is already verified. Please log in.",
     );
   }
 
-  if (tokenRecord.expiresAt <= now) {
+  const otpRecord = await prisma.emailVerificationToken.findFirst({
+    where: { userId: user.id, usedAt: null },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!otpRecord) {
+    throw new AppError(400, "INVALID_OTP", "Invalid or expired verification code");
+  }
+
+  if (otpRecord.expiresAt <= now) {
     throw new AppError(
       400,
-      "VERIFICATION_TOKEN_EXPIRED",
-      "This verification link has expired. Please request a new one.",
+      "OTP_EXPIRED",
+      "This verification code has expired. Please request a new code.",
     );
   }
 
-  if (tokenRecord.user.accountStatus !== AccountStatus.ACTIVE) {
-    throw new AppError(403, "ACCOUNT_INACTIVE", "Account is not active");
+  if (otpRecord.attemptCount >= env.otpMaxAttempts) {
+    await prisma.emailVerificationToken.updateMany({
+      where: { id: otpRecord.id, usedAt: null },
+      data: { usedAt: now },
+    });
+    throw new AppError(
+      429,
+      "OTP_TOO_MANY_ATTEMPTS",
+      "Too many incorrect attempts. Please request a new verification code.",
+    );
   }
 
-  const emailDomain = tokenRecord.user.email.split("@")[1]?.toLowerCase() ?? "";
+  const candidateHash = hashOtp(user.id, input.otp.trim());
+  const matches = timingSafeHexEqual(otpRecord.tokenHash, candidateHash);
 
-  const result = await prisma.$transaction(async (tx) => {
+  if (!matches) {
+    const nextAttemptCount = otpRecord.attemptCount + 1;
+    await prisma.emailVerificationToken.update({
+      where: { id: otpRecord.id },
+      data: {
+        attemptCount: nextAttemptCount,
+        ...(nextAttemptCount >= env.otpMaxAttempts ? { usedAt: now } : {}),
+      },
+    });
+
+    if (nextAttemptCount >= env.otpMaxAttempts) {
+      throw new AppError(
+        429,
+        "OTP_TOO_MANY_ATTEMPTS",
+        "Too many incorrect attempts. Please request a new verification code.",
+      );
+    }
+
+    throw new AppError(400, "INVALID_OTP", "Incorrect verification code. Please try again.");
+  }
+
+  const emailDomain = user.email.split("@")[1]?.toLowerCase() ?? "";
+
+  return prisma.$transaction(async (tx) => {
     const claimed = await tx.emailVerificationToken.updateMany({
       where: {
-        id: tokenRecord.id,
+        id: otpRecord.id,
         usedAt: null,
         expiresAt: { gt: now },
       },
@@ -469,21 +508,23 @@ export async function verifyEmailToken(rawToken: string): Promise<{
     if (claimed.count !== 1) {
       throw new AppError(
         400,
-        "VERIFICATION_TOKEN_USED",
-        "This verification link has already been used",
+        "OTP_ALREADY_USED",
+        "This verification code has already been used. Please request a new code.",
       );
     }
 
-    const verifiedAt = tokenRecord.user.emailVerifiedAt ?? now;
-    if (!tokenRecord.user.emailVerifiedAt) {
-      await tx.user.update({
-        where: { id: tokenRecord.user.id },
-        data: { emailVerifiedAt: verifiedAt },
-      });
-    }
+    await tx.emailVerificationToken.updateMany({
+      where: { userId: user.id, usedAt: null },
+      data: { usedAt: now },
+    });
 
-    // Separate concern: only verify college membership if the college has an active,
-    // explicitly configured CollegeEmailDomain matching the user's verified email domain.
+    await tx.user.update({
+      where: { id: user.id },
+      data: { emailVerifiedAt: now },
+    });
+
+    // Separate concern: only verify college membership if an active CollegeEmailDomain
+    // explicitly matches the verified email's domain.
     let collegeVerifiedCount = 0;
     if (emailDomain) {
       const matchingDomain = await tx.collegeEmailDomain.findFirst({
@@ -494,7 +535,7 @@ export async function verifyEmailToken(rawToken: string): Promise<{
       if (matchingDomain) {
         const updatedMemberships = await tx.collegeMembership.updateMany({
           where: {
-            userId: tokenRecord.user.id,
+            userId: user.id,
             collegeId: matchingDomain.collegeId,
             verificationStatus: CollegeVerificationStatus.PENDING,
           },
@@ -507,31 +548,68 @@ export async function verifyEmailToken(rawToken: string): Promise<{
       }
     }
 
-    return { emailVerifiedAt: verifiedAt, collegeVerifiedCount };
+    return { emailVerifiedAt: now, collegeVerifiedCount };
   });
-
-  return result;
 }
 
-export async function resendVerificationEmail(userId: string): Promise<EmailDeliveryResult> {
+export async function resendVerificationOtp(email: string): Promise<{
+  emailDelivery: EmailDeliveryResult;
+}> {
   const prisma = getPrismaClient();
+  const normalizedEmail = email.trim().toLowerCase();
+
   const user = await prisma.user.findUnique({
-    where: { id: userId },
-    include: { profile: true },
+    where: { email: normalizedEmail },
+    select: {
+      id: true,
+      email: true,
+      emailVerifiedAt: true,
+      accountStatus: true,
+    },
   });
 
   if (!user || user.accountStatus !== AccountStatus.ACTIVE) {
-    throw new AppError(404, "USER_NOT_FOUND", "Account not found");
+    return {
+      emailDelivery: {
+        delivered: false,
+        provider: env.emailProvider,
+      },
+    };
   }
 
   if (user.emailVerifiedAt) {
-    throw new AppError(400, "EMAIL_ALREADY_VERIFIED", "Your email address is already verified");
+    throw new AppError(
+      400,
+      "EMAIL_ALREADY_VERIFIED",
+      "Your email address is already verified. Please log in.",
+    );
   }
 
-  const rawToken = generateOpaqueToken(32);
-  const tokenHash = hashToken(rawToken);
-  const expiresAt = getVerificationExpiry();
   const now = new Date();
+  if (env.otpResendCooldownSeconds > 0) {
+    const latestOtp = await prisma.emailVerificationToken.findFirst({
+      where: { userId: user.id },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    });
+
+    if (latestOtp) {
+      const elapsedMs = now.getTime() - latestOtp.createdAt.getTime();
+      const cooldownMs = env.otpResendCooldownSeconds * 1000;
+      if (elapsedMs < cooldownMs) {
+        const retryAfter = Math.ceil((cooldownMs - elapsedMs) / 1000);
+        throw new AppError(
+          429,
+          "OTP_RESEND_COOLDOWN",
+          `Please wait ${retryAfter} seconds before requesting another verification code.`,
+        );
+      }
+    }
+  }
+
+  const rawOtp = generateNumericOtp(6);
+  const otpHash = hashOtp(user.id, rawOtp);
+  const expiresAt = getOtpExpiry();
 
   await prisma.$transaction([
     prisma.emailVerificationToken.updateMany({
@@ -541,17 +619,19 @@ export async function resendVerificationEmail(userId: string): Promise<EmailDeli
     prisma.emailVerificationToken.create({
       data: {
         userId: user.id,
-        tokenHash,
+        tokenHash: otpHash,
+        attemptCount: 0,
         expiresAt,
       },
     }),
   ]);
 
-  return sendVerificationEmail({
+  const emailDelivery = await sendVerificationOtpEmail({
     to: user.email,
-    fullName: user.profile?.fullName ?? "Student",
-    token: rawToken,
+    otp: rawOtp,
   });
+
+  return { emailDelivery };
 }
 
 export async function requestPasswordReset(email: string): Promise<{

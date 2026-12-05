@@ -1,12 +1,4 @@
-import {
-  Building2,
-  Calendar,
-  CheckCircle2,
-  Clock,
-  GraduationCap,
-  Pencil,
-  Sparkles,
-} from "lucide-react";
+import { Building2, Calendar, CheckCircle2, GraduationCap, Pencil } from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Avatar } from "@/components/ui/Avatar";
@@ -59,15 +51,10 @@ export default async function PublicProfilePage({ params }: PublicProfilePagePro
                     <h1 className="text-2xl font-semibold tracking-tight text-[#171717] sm:text-3xl">
                       {profile.fullName}
                     </h1>
-                    {profile.profileCompletedAt ? (
+                    {profile.profileCompletedAt && (
                       <Badge tone="lime">
                         <CheckCircle2 className="h-3 w-3" />
                         Profile complete
-                      </Badge>
-                    ) : (
-                      <Badge tone="butter">
-                        <Clock className="h-3 w-3" />
-                        Setup in progress
                       </Badge>
                     )}
                   </div>
@@ -84,15 +71,6 @@ export default async function PublicProfilePage({ params }: PublicProfilePagePro
                     <Pencil className="h-3.5 w-3.5" />
                     Edit profile
                   </Link>
-                  {!profile.profileCompletedAt && (
-                    <Link
-                      href="/onboarding"
-                      className="inline-flex h-10 items-center gap-2 rounded-full bg-[#C8F36A] border border-[#b4df56] px-4 text-sm font-semibold text-[#171717] transition-colors hover:bg-[#B9E855]"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Resume onboarding
-                    </Link>
-                  )}
                 </div>
               )}
             </div>
@@ -112,21 +90,6 @@ export default async function PublicProfilePage({ params }: PublicProfilePagePro
                 <div className="inline-flex items-center gap-2 rounded-full border border-[#E7E5E0] bg-[#FAFAF8] px-3.5 py-1.5 text-xs font-medium text-[#171717]">
                   <Building2 className="h-3.5 w-3.5 text-[#57534E]" />
                   <span>{primaryCollege.name}</span>
-                  <Badge
-                    tone={
-                      primaryCollege.verificationStatus === "VERIFIED"
-                        ? "lime"
-                        : primaryCollege.verificationStatus === "REJECTED"
-                          ? "coral"
-                          : "butter"
-                    }
-                  >
-                    {primaryCollege.verificationStatus === "VERIFIED"
-                      ? "Verified"
-                      : primaryCollege.verificationStatus === "REJECTED"
-                        ? "Rejected"
-                        : "Pending verification"}
-                  </Badge>
                 </div>
               )}
 

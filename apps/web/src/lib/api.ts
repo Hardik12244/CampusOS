@@ -90,6 +90,80 @@ export interface EmailDeliveryInfo {
   messageId?: string;
 }
 
+export type AssignmentCategory =
+  | "HANDWRITTEN_ASSIGNMENTS"
+  | "ASSIGNMENT_WRITING_FORMATTING"
+  | "PRACTICAL_FILES"
+  | "PROJECT_DOCUMENTATION"
+  | "PRESENTATIONS_PPTS"
+  | "NOTES_PREPARATION"
+  | "TUTORING_SUBJECT_ASSISTANCE"
+  | "OTHER";
+
+export type AssignmentRequestStatus = "OPEN" | "CLOSED" | "CANCELLED";
+
+export type AssignmentSortOption =
+  "newest" | "oldest" | "budget_asc" | "budget_desc" | "deadline_asc";
+
+export type AssignmentDeadlineFilter = "all" | "24h" | "7d" | "30d";
+
+export interface AssignmentAttachmentItem {
+  id: string;
+  originalFilename: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+export interface AssignmentRequesterInfo {
+  fullName: string;
+  username: string;
+  profileImageUrl: string | null;
+  course: string | null;
+  branch: string | null;
+  graduationYear: number | null;
+}
+
+export interface AssignmentRequestItem {
+  id: string;
+  title: string;
+  description: string;
+  additionalInstructions: string | null;
+  category: AssignmentCategory;
+  budgetPaise: number;
+  isBudgetFlexible: boolean;
+  deadline: string;
+  status: AssignmentRequestStatus;
+  collegeId: string;
+  createdAt: string;
+  updatedAt: string;
+  isOwner: boolean;
+  requester: AssignmentRequesterInfo;
+  college: {
+    id: string;
+    name: string;
+    slug: string;
+    shortName: string | null;
+    city: string | null;
+    state: string | null;
+  };
+  attachments: AssignmentAttachmentItem[];
+  attachmentCount: number;
+}
+
+export interface AssignmentsPagination {
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasMore: boolean;
+}
+
+export interface AssignmentsListResponse {
+  requests: AssignmentRequestItem[];
+  pagination: AssignmentsPagination;
+}
+
 export class ApiClientError extends Error {
   public readonly status: number;
   public readonly code: string;
@@ -124,11 +198,15 @@ export async function apiRequest<T>(
     body?: unknown;
     formData?: FormData;
     signal?: AbortSignal;
+    collegeId?: string;
   } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {
     "X-CampusOS-Request": "1",
   };
+  if (options.collegeId) {
+    headers["X-CampusOS-College-Id"] = options.collegeId;
+  }
 
   let body: BodyInit | undefined;
   if (options.formData) {
