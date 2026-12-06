@@ -76,3 +76,57 @@ export async function sendPasswordResetEmail(params: {
     `,
   });
 }
+
+function buildAbsoluteAppUrl(actionPath: string): string {
+  const normalizedPath = actionPath.startsWith("/") ? actionPath : `/${actionPath}`;
+  return `${env.appUrl}${normalizedPath}`;
+}
+
+export async function sendActivityAlertEmail(params: {
+  to: string;
+  subject: string;
+  heading: string;
+  body: string;
+  ctaLabel: string;
+  actionPath: string;
+}): Promise<EmailDeliveryResult> {
+  const actionUrl = buildAbsoluteAppUrl(params.actionPath);
+  const safeHeading = escapeHtml(params.heading);
+  const safeBody = escapeHtml(params.body);
+  const safeCta = escapeHtml(params.ctaLabel);
+  const safeUrl = escapeHtml(actionUrl);
+
+  return emailAdapter.send({
+    to: params.to,
+    subject: params.subject,
+    devLogLine: `[DEV ALERT EMAIL] To: ${params.to} | Subject: ${params.subject} | Link: ${actionUrl}`,
+    text: `${params.heading}\n\n${params.body}\n\n${params.ctaLabel}: ${actionUrl}\n\nYou received this alert from CampusOS.`,
+    html: `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #171717; max-width: 520px; margin: 0 auto; padding: 24px;">
+        <h2 style="font-size: 20px; margin-bottom: 12px;">${safeHeading}</h2>
+        <p style="line-height: 1.6; color: #404040;">${safeBody}</p>
+        <p style="margin: 24px 0;">
+          <a href="${safeUrl}" style="display: inline-block; background: #171717; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 999px; font-weight: 600;">${safeCta}</a>
+        </p>
+        <p style="font-size: 13px; color: #737373;">You received this CampusOS notification for your account.</p>
+      </div>
+    `,
+  });
+}
+
+export async function sendUnreadMessageEmail(params: {
+  to: string;
+  senderName: string;
+  conversationTitle: string;
+  messagePreview: string;
+  conversationId: string;
+}): Promise<EmailDeliveryResult> {
+  return sendActivityAlertEmail({
+    to: params.to,
+    subject: `New message from ${params.senderName} on CampusOS`,
+    heading: `${params.senderName} sent you a message`,
+    body: `${params.conversationTitle}: "${params.messagePreview}"`,
+    ctaLabel: "Reply in CampusOS",
+    actionPath: `/messages?conversationId=${encodeURIComponent(params.conversationId)}`,
+  });
+}

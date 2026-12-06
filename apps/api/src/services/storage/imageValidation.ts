@@ -24,6 +24,12 @@ export interface ValidatedDeliverable {
     | "image/png";
 }
 
+export interface ValidatedMessageAttachment {
+  ext: "pdf" | "doc" | "docx" | "ppt" | "pptx" | "jpg" | "png" | "webp";
+  mimeType: string;
+  isImage: boolean;
+}
+
 function detectImageType(buffer: Buffer): ValidatedImage | null {
   if (buffer.length < 12) {
     return null;
@@ -337,4 +343,73 @@ export function validateDeliverableBuffer(
   }
 
   return { ext: normalizedExt, mimeType: spec.mimeType };
+}
+
+export function validateMessageAttachmentBuffer(
+  buffer: Buffer,
+  originalFilename: string,
+  declaredMime?: string,
+): ValidatedMessageAttachment {
+  if (!buffer || buffer.length === 0) {
+    throw new AppError(400, "INVALID_ATTACHMENT", "Uploaded message file is empty");
+  }
+
+  if (buffer.length > env.attachmentMaxBytes) {
+    const maxMb = Math.max(1, Math.floor(env.attachmentMaxBytes / (1024 * 1024)));
+    throw new AppError(
+      400,
+      "ATTACHMENT_TOO_LARGE",
+      `Each chat file must be ${maxMb} MB or smaller`,
+    );
+  }
+
+  const detectedImage = detectImageType(buffer);
+  const normalizedDeclared = declaredMime?.toLowerCase().trim();
+
+  if (detectedImage) {
+    if (
+      normalizedDeclared &&
+      normalizedDeclared !== detectedImage.mimeType &&
+      !(normalizedDeclared === "image/jpg" && detectedImage.mimeType === "image/jpeg")
+    ) {
+      throw new AppError(
+        400,
+        "UNSUPPORTED_ATTACHMENT_TYPE",
+        "Image content does not match declared file type",
+      );
+    }
+    return {
+      ext: detectedImage.ext,
+      mimeType: detectedImage.mimeType,
+      isImage: true,
+    };
+  }
+
+  const rawExt = path
+    .extname(originalFilename || "")
+    .toLowerCase()
+    .replace(/^\./, "");
+
+  if (rawExt === "pdf" || rawExt === "doc" || rawExt === "docx" || rawExt === "ppt" || rawExt === "pptx") {
+    const validatedDoc = validateDeliverableBuffer(buffer, originalFilename, declaredMime);
+    return {
+      ext: validatedDoc.ext,
+      mimeType: validatedDoc.mimeType,
+      isImage: false,
+    };
+  }
+
+  if (detectPdfType(buffer)) {
+    return {
+      ext: "pdf",
+      mimeType: "application/pdf",
+      isImage: false,
+    };
+  }
+
+  throw new AppError(
+    400,
+    "UNSUPPORTED_ATTACHMENT_TYPE",
+    "Only JPEG, PNG, WebP images and PDF, DOC, DOCX, PPT, PPTX documents are allowed in chat",
+  );
 }

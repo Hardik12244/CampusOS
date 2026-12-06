@@ -93,6 +93,7 @@ export async function getPublicProfileByUsername(username: string) {
 
   return {
     id: profile.id,
+    userId: profile.userId,
     fullName: profile.fullName,
     username: profile.username,
     profileImageUrl: profile.profileImageUrl,

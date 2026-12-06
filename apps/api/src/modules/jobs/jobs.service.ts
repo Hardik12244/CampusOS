@@ -4,6 +4,7 @@ import {
   CollegeRole,
   JobActivityType,
   JobStatus,
+  NotificationType,
   PlatformRole,
   Prisma,
   getPrismaClient,
@@ -18,6 +19,8 @@ import {
   type UploadedAttachmentMetadata,
 } from "../../services/storage/storage.service.js";
 import type { UploadedFileInput } from "../assignments/assignments.service.js";
+import { postJobSystemMessage } from "../messaging/messaging.service.js";
+import { createAndDispatchNotification } from "../notifications/notifications.service.js";
 import type {
   CreateJobReviewInput,
   InitiateCancellationInput,
@@ -621,7 +624,28 @@ export async function startWork(params: { jobId: string; auth: AuthContext }) {
     select: JOB_SUMMARY_SELECT,
   });
 
-  return serializeJobSummary(refreshed, params.auth.user.id);
+  const job = serializeJobSummary(refreshed, params.auth.user.id);
+  await Promise.allSettled([
+    postJobSystemMessage({
+      jobId: job.id,
+      collegeId: job.collegeId,
+      requesterId: job.requesterId,
+      providerId: job.providerId,
+      body: `${job.provider.fullName} started working on this assignment.`,
+      metadata: { event: JobActivityType.WORK_STARTED, jobId: job.id },
+    }),
+    createAndDispatchNotification({
+      userId: job.requesterId,
+      type: NotificationType.JOB_STARTED,
+      title: "Work started",
+      body: `${job.provider.fullName} started working on "${job.assignmentRequest.title}".`,
+      actionUrl: `/jobs/${job.id}`,
+      entityType: "JOB",
+      entityId: job.id,
+    }),
+  ]);
+
+  return job;
 }
 
 export async function submitDeliverable(params: {
@@ -755,9 +779,44 @@ export async function submitDeliverable(params: {
       }),
     ]);
 
+    const submission = serializeSubmission(submissionRow);
+    const job = serializeJobSummary(jobRow, params.auth.user.id);
+
+    await Promise.allSettled([
+      postJobSystemMessage({
+        jobId: job.id,
+        collegeId: job.collegeId,
+        requesterId: job.requesterId,
+        providerId: job.providerId,
+        body: `${job.provider.fullName} submitted deliverable version ${submission.versionNumber} for review.`,
+        metadata: {
+          event: JobActivityType.DELIVERABLE_SUBMITTED,
+          jobId: job.id,
+          submissionId: submission.id,
+          versionNumber: submission.versionNumber,
+        },
+      }),
+      createAndDispatchNotification({
+        userId: job.requesterId,
+        type: NotificationType.DELIVERABLE_SUBMITTED,
+        title: `Deliverable v${submission.versionNumber} submitted`,
+        body: `${job.provider.fullName} submitted work on "${job.assignmentRequest.title}".`,
+        actionUrl: `/jobs/${job.id}`,
+        entityType: "JOB",
+        entityId: job.id,
+        email: {
+          subject: `Deliverable v${submission.versionNumber} ready: "${job.assignmentRequest.title}"`,
+          heading: "New deliverable submitted for your review",
+          body: `${job.provider.fullName} uploaded deliverable version ${submission.versionNumber} for "${job.assignmentRequest.title}". Review it to approve or request revisions.`,
+          ctaLabel: "Review deliverable",
+          actionPath: `/jobs/${job.id}`,
+        },
+      }),
+    ]);
+
     return {
-      submission: serializeSubmission(submissionRow),
-      job: serializeJobSummary(jobRow, params.auth.user.id),
+      submission,
+      job,
     };
   } catch (error) {
     await Promise.all(
@@ -915,9 +974,44 @@ export async function requestRevision(params: {
     }),
   ]);
 
+  const submission = serializeSubmission(submissionRow);
+  const job = serializeJobSummary(jobRow, params.auth.user.id);
+
+  await Promise.allSettled([
+    postJobSystemMessage({
+      jobId: job.id,
+      collegeId: job.collegeId,
+      requesterId: job.requesterId,
+      providerId: job.providerId,
+      body: `${job.requester.fullName} requested revisions on deliverable v${submission.versionNumber}.`,
+      metadata: {
+        event: JobActivityType.REVISION_REQUESTED,
+        jobId: job.id,
+        submissionId: submission.id,
+        versionNumber: submission.versionNumber,
+      },
+    }),
+    createAndDispatchNotification({
+      userId: job.providerId,
+      type: NotificationType.REVISION_REQUESTED,
+      title: "Revision requested",
+      body: `${job.requester.fullName} asked for updates on "${job.assignmentRequest.title}".`,
+      actionUrl: `/jobs/${job.id}`,
+      entityType: "JOB",
+      entityId: job.id,
+      email: {
+        subject: `Revision requested on "${job.assignmentRequest.title}"`,
+        heading: "A revision was requested on your deliverable",
+        body: `${job.requester.fullName} requested changes on deliverable v${submission.versionNumber} for "${job.assignmentRequest.title}": "${params.input.message}"`,
+        ctaLabel: "View feedback",
+        actionPath: `/jobs/${job.id}`,
+      },
+    }),
+  ]);
+
   return {
-    submission: serializeSubmission(submissionRow),
-    job: serializeJobSummary(jobRow, params.auth.user.id),
+    submission,
+    job,
   };
 }
 
@@ -983,7 +1077,36 @@ export async function approveFinalDelivery(params: { jobId: string; auth: AuthCo
     select: JOB_SUMMARY_SELECT,
   });
 
-  return serializeJobSummary(jobRow, params.auth.user.id);
+  const job = serializeJobSummary(jobRow, params.auth.user.id);
+
+  await Promise.allSettled([
+    postJobSystemMessage({
+      jobId: job.id,
+      collegeId: job.collegeId,
+      requesterId: job.requesterId,
+      providerId: job.providerId,
+      body: `${job.requester.fullName} approved the final delivery and marked this job completed.`,
+      metadata: { event: JobActivityType.DELIVERY_APPROVED, jobId: job.id },
+    }),
+    createAndDispatchNotification({
+      userId: job.providerId,
+      type: NotificationType.JOB_COMPLETED,
+      title: "Job approved & completed!",
+      body: `${job.requester.fullName} approved final delivery on "${job.assignmentRequest.title}".`,
+      actionUrl: `/jobs/${job.id}`,
+      entityType: "JOB",
+      entityId: job.id,
+      email: {
+        subject: `Final delivery approved: "${job.assignmentRequest.title}"`,
+        heading: "Final delivery approved on CampusOS",
+        body: `${job.requester.fullName} approved your final submission and completed "${job.assignmentRequest.title}". You can now leave a review.`,
+        ctaLabel: "View completed job",
+        actionPath: `/jobs/${job.id}`,
+      },
+    }),
+  ]);
+
+  return job;
 }
 
 export async function initiateCancellation(params: {
@@ -1050,10 +1173,51 @@ export async function initiateCancellation(params: {
       return created.id;
     });
 
-    const cancellationRow = await prisma.jobCancellationRequest.findUniqueOrThrow({
-      where: { id: cancellationId },
-      select: CANCELLATION_SELECT,
-    });
+    const [cancellationRow, jobRow] = await Promise.all([
+      prisma.jobCancellationRequest.findUniqueOrThrow({
+        where: { id: cancellationId },
+        select: CANCELLATION_SELECT,
+      }),
+      prisma.jobAgreement.findUniqueOrThrow({
+        where: { id: params.jobId },
+        select: JOB_SUMMARY_SELECT,
+      }),
+    ]);
+
+    const counterpartyId =
+      jobRow.requesterId === params.auth.user.id ? jobRow.providerId : jobRow.requesterId;
+    const initiatorName = params.auth.profile?.fullName ?? "A participant";
+
+    await Promise.allSettled([
+      postJobSystemMessage({
+        jobId: jobRow.id,
+        collegeId: jobRow.collegeId,
+        requesterId: jobRow.requesterId,
+        providerId: jobRow.providerId,
+        body: `${initiatorName} requested cancellation of this job.`,
+        metadata: {
+          event: JobActivityType.CANCELLATION_INITIATED,
+          jobId: jobRow.id,
+          cancellationId,
+        },
+      }),
+      createAndDispatchNotification({
+        userId: counterpartyId,
+        type: NotificationType.CANCELLATION_REQUESTED,
+        title: "Cancellation requested",
+        body: `${initiatorName} asked to cancel "${jobRow.assignmentRequest.title}".`,
+        actionUrl: `/jobs/${jobRow.id}`,
+        entityType: "JOB",
+        entityId: jobRow.id,
+        email: {
+          subject: `Cancellation requested for "${jobRow.assignmentRequest.title}"`,
+          heading: "Job cancellation request pending",
+          body: `${initiatorName} requested to cancel "${jobRow.assignmentRequest.title}". Reason: "${params.input.reason}"`,
+          ctaLabel: "Respond to request",
+          actionPath: `/jobs/${jobRow.id}`,
+        },
+      }),
+    ]);
 
     return serializeCancellation(cancellationRow);
   } catch (error) {
@@ -1174,9 +1338,47 @@ export async function acceptCancellation(params: {
     }),
   ]);
 
+  const cancellation = serializeCancellation(cancellationRow);
+  const job = serializeJobSummary(jobRow, params.auth.user.id);
+  const actorName = params.auth.profile?.fullName ?? "A participant";
+
+  const recipients = [job.requesterId, job.providerId].filter((id) => id !== params.auth.user.id);
+  await Promise.allSettled([
+    postJobSystemMessage({
+      jobId: job.id,
+      collegeId: job.collegeId,
+      requesterId: job.requesterId,
+      providerId: job.providerId,
+      body: `${actorName} accepted the cancellation request. Job is now cancelled.`,
+      metadata: {
+        event: JobActivityType.CANCELLATION_ACCEPTED,
+        jobId: job.id,
+        cancellationId: cancellation.id,
+      },
+    }),
+    ...recipients.map((recipientId) =>
+      createAndDispatchNotification({
+        userId: recipientId,
+        type: NotificationType.JOB_CANCELLED,
+        title: "Job cancelled",
+        body: `Cancellation was accepted for "${job.assignmentRequest.title}".`,
+        actionUrl: `/jobs/${job.id}`,
+        entityType: "JOB",
+        entityId: job.id,
+        email: {
+          subject: `Job cancelled: "${job.assignmentRequest.title}"`,
+          heading: "Assignment job cancelled",
+          body: `The cancellation request for "${job.assignmentRequest.title}" was accepted and the job is now cancelled.`,
+          ctaLabel: "View job record",
+          actionPath: `/jobs/${job.id}`,
+        },
+      }),
+    ),
+  ]);
+
   return {
-    cancellation: serializeCancellation(cancellationRow),
-    job: serializeJobSummary(jobRow, params.auth.user.id),
+    cancellation,
+    job,
   };
 }
 
@@ -1271,9 +1473,37 @@ export async function rejectCancellation(params: {
     }),
   ]);
 
+  const cancellation = serializeCancellation(cancellationRow);
+  const job = serializeJobSummary(jobRow, params.auth.user.id);
+  const actorName = params.auth.profile?.fullName ?? "The other participant";
+
+  await Promise.allSettled([
+    postJobSystemMessage({
+      jobId: job.id,
+      collegeId: job.collegeId,
+      requesterId: job.requesterId,
+      providerId: job.providerId,
+      body: `${actorName} declined the cancellation request. Work remains active.`,
+      metadata: {
+        event: JobActivityType.CANCELLATION_REJECTED,
+        jobId: job.id,
+        cancellationId: cancellation.id,
+      },
+    }),
+    createAndDispatchNotification({
+      userId: cancellation.initiatedById,
+      type: NotificationType.CANCELLATION_REJECTED,
+      title: "Cancellation request declined",
+      body: `${actorName} declined the cancellation request on "${job.assignmentRequest.title}".`,
+      actionUrl: `/jobs/${job.id}`,
+      entityType: "JOB",
+      entityId: job.id,
+    }),
+  ]);
+
   return {
-    cancellation: serializeCancellation(cancellationRow),
-    job: serializeJobSummary(jobRow, params.auth.user.id),
+    cancellation,
+    job,
   };
 }
 
@@ -1388,10 +1618,41 @@ export async function submitJobReview(params: {
       return review.id;
     });
 
-    const row = await prisma.jobReview.findUniqueOrThrow({
-      where: { id: reviewId },
-      select: REVIEW_SELECT,
-    });
+    const [row, jobRow] = await Promise.all([
+      prisma.jobReview.findUniqueOrThrow({
+        where: { id: reviewId },
+        select: REVIEW_SELECT,
+      }),
+      prisma.jobAgreement.findUniqueOrThrow({
+        where: { id: params.jobId },
+        select: JOB_SUMMARY_SELECT,
+      }),
+    ]);
+
+    const reviewerName = params.auth.profile?.fullName ?? "Your teammate";
+    await Promise.allSettled([
+      postJobSystemMessage({
+        jobId: jobRow.id,
+        collegeId: jobRow.collegeId,
+        requesterId: jobRow.requesterId,
+        providerId: jobRow.providerId,
+        body: `${reviewerName} submitted a ${row.rating}-star review for this job.`,
+        metadata: {
+          event: JobActivityType.REVIEW_SUBMITTED,
+          jobId: jobRow.id,
+          reviewId: row.id,
+        },
+      }),
+      createAndDispatchNotification({
+        userId: row.revieweeId,
+        type: NotificationType.REVIEW_RECEIVED,
+        title: `Received a ${row.rating}-star review`,
+        body: `${reviewerName} left feedback on "${jobRow.assignmentRequest.title}".`,
+        actionUrl: `/jobs/${jobRow.id}`,
+        entityType: "JOB",
+        entityId: jobRow.id,
+      }),
+    ]);
 
     return serializeReview(row);
   } catch (error) {

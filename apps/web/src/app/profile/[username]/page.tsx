@@ -1,6 +1,7 @@
 import { Building2, Calendar, CheckCircle2, GraduationCap, Pencil, Star } from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { MessageStudentButton } from "@/components/profile/MessageStudentButton";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
@@ -70,7 +71,7 @@ export default async function PublicProfilePage({ params }: PublicProfilePagePro
                 </div>
               </div>
 
-              {isOwnProfile && (
+              {isOwnProfile ? (
                 <div className="flex flex-wrap gap-2">
                   <Link
                     href="/settings/profile"
@@ -79,6 +80,13 @@ export default async function PublicProfilePage({ params }: PublicProfilePagePro
                     <Pencil className="h-3.5 w-3.5" />
                     Edit profile
                   </Link>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  <MessageStudentButton
+                    recipientUserId={profile.userId}
+                    recipientName={profile.fullName}
+                  />
                 </div>
               )}
             </div>

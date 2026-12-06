@@ -35,18 +35,11 @@ export type AuthenticatedRequest = Request & { auth: AuthContext };
 
 const LAST_ACTIVE_THROTTLE_MS = 5 * 60 * 1000;
 
-export async function authenticate(
-  req: Request,
-  _res: Response,
-  next: NextFunction,
-): Promise<void> {
-  const cookies = req.cookies as Record<string, unknown> | undefined;
-  const rawToken = cookies?.[env.sessionCookieName];
-
+export async function resolveAuthenticatedSessionFromToken(
+  rawToken: unknown,
+): Promise<AuthContext | undefined> {
   if (typeof rawToken !== "string" || rawToken.length === 0) {
-    req.auth = undefined;
-    next();
-    return;
+    return undefined;
   }
 
   const prisma = getPrismaClient();
@@ -85,9 +78,7 @@ export async function authenticate(
     session.user.accountStatus !== AccountStatus.ACTIVE ||
     !session.user.emailVerifiedAt
   ) {
-    req.auth = undefined;
-    next();
-    return;
+    return undefined;
   }
 
   if (now.getTime() - session.lastActiveAt.getTime() > LAST_ACTIVE_THROTTLE_MS) {
@@ -99,7 +90,7 @@ export async function authenticate(
       .catch(() => undefined);
   }
 
-  req.auth = {
+  return {
     sessionId: session.id,
     user: {
       id: session.user.id,
@@ -112,7 +103,16 @@ export async function authenticate(
     profile: session.user.profile,
     memberships: session.user.memberships,
   };
+}
 
+export async function authenticate(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const cookies = req.cookies as Record<string, unknown> | undefined;
+  const rawToken = cookies?.[env.sessionCookieName];
+  req.auth = await resolveAuthenticatedSessionFromToken(rawToken);
   next();
 }
 

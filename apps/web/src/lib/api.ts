@@ -85,6 +85,7 @@ export interface PublicProfileReviewItem {
 }
 
 export interface PublicStudentProfile extends UserProfile {
+  userId: string;
   createdAt: string;
   colleges: Array<{
     id: string;
@@ -476,6 +477,124 @@ export interface JobDetailsResponse {
   activities: JobActivityItem[];
   reviews: JobReviewItem[];
   myReview: JobReviewItem | null;
+}
+
+export type ConversationType = "DIRECT" | "JOB" | "PRODUCT";
+export type MessageType = "TEXT" | "IMAGE" | "FILE" | "SYSTEM";
+export type NotificationType =
+  | "NEW_MESSAGE"
+  | "BID_RECEIVED"
+  | "BID_ACCEPTED"
+  | "JOB_STARTED"
+  | "DELIVERABLE_SUBMITTED"
+  | "REVISION_REQUESTED"
+  | "JOB_COMPLETED"
+  | "JOB_CANCELLED"
+  | "CANCELLATION_REQUESTED"
+  | "CANCELLATION_REJECTED"
+  | "REVIEW_RECEIVED"
+  | "SYSTEM_ANNOUNCEMENT";
+
+export interface ConversationParticipantSummary {
+  userId: string;
+  fullName: string;
+  username: string;
+  profileImageUrl: string | null;
+  lastReadMessageId: string | null;
+  lastReadAt: string | null;
+}
+
+export interface ConversationItem {
+  id: string;
+  type: ConversationType;
+  collegeId: string;
+  jobAgreementId: string | null;
+  productListingId: string | null;
+  productContextTitle: string | null;
+  title: string;
+  lastMessageId: string | null;
+  lastMessagePreview: string | null;
+  lastMessageAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  unreadCount: number;
+  myLastReadMessageId: string | null;
+  myLastReadAt: string | null;
+  otherParticipant: ConversationParticipantSummary | null;
+  job: {
+    id: string;
+    assignmentRequestId: string;
+    title: string;
+    jobStatus: JobStatus;
+    agreedPricePaise: number;
+    agreedDeadline: string;
+  } | null;
+}
+
+export interface MessageAttachmentItem {
+  id: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  isImage: boolean;
+  downloadUrl: string;
+  createdAt: string;
+}
+
+export interface MessageItem {
+  id: string;
+  conversationId: string;
+  senderId: string | null;
+  type: MessageType;
+  body: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+  sender: {
+    id: string;
+    fullName: string;
+    username: string;
+    profileImageUrl: string | null;
+  } | null;
+  attachments: MessageAttachmentItem[];
+}
+
+export interface ConversationsListResponse {
+  conversations: ConversationItem[];
+  totalUnreadCount: number;
+  pagination: AssignmentsPagination;
+}
+
+export interface MessagesListResponse {
+  conversation: ConversationItem;
+  messages: MessageItem[];
+  pagination: {
+    hasMore: boolean;
+    nextCursor: string | null;
+  };
+}
+
+export interface NotificationItem {
+  id: string;
+  userId: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  actionUrl: string | null;
+  entityType: string | null;
+  entityId: string | null;
+  isRead: boolean;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface NotificationsListResponse {
+  notifications: NotificationItem[];
+  unreadCount: number;
+  pagination: AssignmentsPagination;
+}
+
+export function getMessageAttachmentUrl(attachmentId: string): string {
+  return `${publicEnv.NEXT_PUBLIC_API_URL}/api/messages/attachments/${attachmentId}`;
 }
 
 export class ApiClientError extends Error {

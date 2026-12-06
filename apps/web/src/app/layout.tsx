@@ -4,6 +4,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { AuthProvider } from "@/components/AuthProvider";
 import { Navbar } from "@/components/Navbar";
+import { RealtimeProvider } from "@/components/RealtimeProvider";
 import { ToastProvider } from "@/components/ui/Toast";
 import { getServerAuth } from "@/lib/server-auth";
 import "./globals.css";
@@ -35,18 +36,20 @@ export default async function RootLayout({ children }: RootLayoutProps) {
       <body className="flex min-h-screen flex-col bg-[#FAFAF8] text-[#171717] selection:bg-[#C8F36A] selection:text-[#171717]">
         <ToastProvider>
           <AuthProvider initialAuth={initialAuth}>
-            <Navbar />
-            <main className="flex flex-1 flex-col">{children}</main>
-            <footer className="border-t border-[#E7E5E0] bg-white/80">
-              <div className="mx-auto flex max-w-5xl flex-col gap-2 px-6 py-5 text-xs text-[#57534E] sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="inline-block h-2 w-2 rounded-full bg-[#C8F36A] ring-1 ring-[#171717]" />
-                  <span className="font-medium text-[#171717]">CampusOS</span>
-                  <span>· Built for verified college communities</span>
+            <RealtimeProvider>
+              <Navbar />
+              <main className="flex flex-1 flex-col">{children}</main>
+              <footer className="border-t border-[#E7E5E0] bg-white/80">
+                <div className="mx-auto flex max-w-5xl flex-col gap-2 px-6 py-5 text-xs text-[#57534E] sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-block h-2 w-2 rounded-full bg-[#C8F36A] ring-1 ring-[#171717]" />
+                    <span className="font-medium text-[#171717]">CampusOS</span>
+                    <span>· Built for verified college communities</span>
+                  </div>
+                  <span>Student Identity & Campus Verification</span>
                 </div>
-                <span>Student Identity & Campus Verification</span>
-              </div>
-            </footer>
+              </footer>
+            </RealtimeProvider>
           </AuthProvider>
         </ToastProvider>
       </body>

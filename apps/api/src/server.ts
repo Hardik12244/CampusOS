@@ -2,10 +2,12 @@ import http from "node:http";
 import { disconnectDatabase } from "@campus-os/database";
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
+import { closeSocketServer, initSocketServer } from "./realtime/socket.js";
 import { logger } from "./utils/logger.js";
 
 const app = createApp();
 const server = http.createServer(app);
+initSocketServer(server);
 
 let isShuttingDown = false;
 
@@ -24,6 +26,8 @@ async function shutdown(signal: string): Promise<void> {
   forceExitTimer.unref();
 
   try {
+    await closeSocketServer();
+
     await new Promise<void>((resolve, reject) => {
       server.close((err) => {
         if (err) {

@@ -5,6 +5,7 @@ import {
   validateAttachmentBuffer,
   validateAvatarBuffer,
   validateDeliverableBuffer,
+  validateMessageAttachmentBuffer,
 } from "./imageValidation.js";
 import { LocalStorageAdapter } from "./localStorage.adapter.js";
 import { S3StorageAdapter } from "./s3Storage.adapter.js";
@@ -48,6 +49,10 @@ export interface UploadedAttachmentMetadata {
   originalFilename: string;
   mimeType: string;
   sizeBytes: number;
+}
+
+export interface UploadedMessageAttachmentMetadata extends UploadedAttachmentMetadata {
+  isImage: boolean;
 }
 
 export async function uploadAssignmentAttachmentObject(params: {
@@ -102,6 +107,36 @@ export async function uploadJobDeliverableObject(params: {
     originalFilename: sanitizeOriginalFilename(params.originalFilename),
     mimeType: validated.mimeType,
     sizeBytes: params.buffer.length,
+  };
+}
+
+export async function uploadMessageAttachmentObject(params: {
+  conversationId: string;
+  buffer: Buffer;
+  originalFilename: string;
+  declaredMimeType?: string;
+}): Promise<UploadedMessageAttachmentMetadata> {
+  const validated = validateMessageAttachmentBuffer(
+    params.buffer,
+    params.originalFilename,
+    params.declaredMimeType,
+  );
+  const safeConversationId = params.conversationId.replace(/[^a-zA-Z0-9_-]/g, "");
+  const key = `messages/${safeConversationId}/${crypto.randomUUID()}.${validated.ext}`;
+
+  await storageAdapter.uploadObject({
+    key,
+    buffer: params.buffer,
+    contentType: validated.mimeType,
+    visibility: "private",
+  });
+
+  return {
+    key,
+    originalFilename: sanitizeOriginalFilename(params.originalFilename),
+    mimeType: validated.mimeType,
+    sizeBytes: params.buffer.length,
+    isImage: validated.isImage,
   };
 }
 

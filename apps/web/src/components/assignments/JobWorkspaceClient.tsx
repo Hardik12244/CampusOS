@@ -12,6 +12,7 @@ import {
   FileText,
   History,
   IndianRupee,
+  MessageSquare,
   Paperclip,
   Play,
   RotateCcw,
@@ -39,6 +40,7 @@ import {
   ApiClientError,
   apiRequest,
   type AssignmentStudentSummary,
+  type ConversationItem,
   type JobActivityType,
   type JobDetailsResponse,
   type JobReviewItem,
@@ -147,6 +149,25 @@ export function JobWorkspaceClient({
   const [rating, setRating] = useState(5);
   const [reviewComment, setReviewComment] = useState("");
   const [submittingReview, setSubmittingReview] = useState(false);
+  const [openingChat, setOpeningChat] = useState(false);
+
+  async function handleOpenJobChat() {
+    setOpeningChat(true);
+    try {
+      const res = await apiRequest<{ conversation: ConversationItem }>(
+        `/api/messages/conversations/job/${encodeURIComponent(job.id)}`,
+        { method: "POST" },
+      );
+      router.push(`/messages?conversationId=${encodeURIComponent(res.conversation.id)}`);
+    } catch (error) {
+      showToast({
+        tone: "error",
+        title: "Could not open job chat",
+        description: error instanceof ApiClientError ? error.message : "Please try again.",
+      });
+      setOpeningChat(false);
+    }
+  }
 
   async function refreshDetails() {
     const fresh = await apiRequest<JobDetailsResponse>(`/api/jobs/${encodeURIComponent(job.id)}`);
@@ -416,9 +437,21 @@ export function JobWorkspaceClient({
             </span>
           </div>
 
-          <h1 className="text-2xl font-semibold tracking-tight text-[#171717] sm:text-3xl">
-            {job.assignmentRequest.title}
-          </h1>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight text-[#171717] sm:text-3xl">
+              {job.assignmentRequest.title}
+            </h1>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              loading={openingChat}
+              onClick={() => void handleOpenJobChat()}
+            >
+              <MessageSquare className="h-4 w-4" />
+              Open Job Chat
+            </Button>
+          </div>
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-4">

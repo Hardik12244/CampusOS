@@ -37,3 +37,15 @@ export const passwordResetRateLimiter = createLimiter({
   max: 5,
   message: "Too many password reset requests. Please try again later.",
 });
+
+export const messagingSendRateLimiter = createLimiter({
+  windowMs: 60 * 1000,
+  max: 45,
+  message: "You are sending messages too quickly. Please pause a moment.",
+});
+
+export const conversationCreateRateLimiter = createLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  message: "Too many conversation requests. Please wait a few minutes.",
+});

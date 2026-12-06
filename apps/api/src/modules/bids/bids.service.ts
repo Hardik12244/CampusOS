@@ -5,12 +5,18 @@ import {
   JobActivityType,
   JobAgreementStatus,
   JobStatus,
+  NotificationType,
   Prisma,
   getPrismaClient,
 } from "@campus-os/database";
 import { hasCollegeAccess, type AuthContext } from "../../middleware/auth.js";
 import { AppError } from "../../middleware/errorHandler.js";
 import { getAgreementById } from "../agreements/agreements.service.js";
+import {
+  ensureJobConversationInTx,
+  postJobSystemMessage,
+} from "../messaging/messaging.service.js";
+import { createAndDispatchNotification } from "../notifications/notifications.service.js";
 import type {
   BidSortOption,
   CreateBidInput,
@@ -206,6 +212,7 @@ export async function createBidForRequest(params: {
         },
         select: {
           id: true,
+          title: true,
           requesterId: true,
           collegeId: true,
           status: true,
@@ -264,7 +271,7 @@ export async function createBidForRequest(params: {
         );
       }
 
-      return tx.bid.create({
+      const createdBid = await tx.bid.create({
         data: {
           assignmentRequestId: request.id,
           providerId: params.auth.user.id,
@@ -275,9 +282,30 @@ export async function createBidForRequest(params: {
         },
         select: BID_WITH_PROVIDER_SELECT,
       });
+
+      return { createdBid, request };
     });
 
-    return serializeBid(created, params.auth.user.id);
+    const providerName = params.auth.profile?.fullName ?? "A student";
+    const priceInr = (created.createdBid.proposedPricePaise / 100).toLocaleString("en-IN");
+    await createAndDispatchNotification({
+      userId: created.request.requesterId,
+      type: NotificationType.BID_RECEIVED,
+      title: "New proposal received",
+      body: `${providerName} proposed ₹${priceInr} for "${created.request.title}".`,
+      actionUrl: `/assignments/${created.request.id}`,
+      entityType: "ASSIGNMENT_REQUEST",
+      entityId: created.request.id,
+      email: {
+        subject: `New ₹${priceInr} proposal on "${created.request.title}"`,
+        heading: "You received a new bid on CampusOS",
+        body: `${providerName} submitted a proposal of ₹${priceInr} on "${created.request.title}". Review their profile and proposal in CampusOS.`,
+        ctaLabel: "Review proposals",
+        actionPath: `/assignments/${created.request.id}`,
+      },
+    }).catch(() => undefined);
+
+    return serializeBid(created.createdBid, params.auth.user.id);
   } catch (error) {
     if (
       isUniqueConstraintError(error, [
@@ -848,10 +876,20 @@ export async function acceptBid(params: { bidId: string; auth: AuthContext }) {
         },
       });
 
+      await ensureJobConversationInTx(tx, {
+        jobId: agreement.id,
+        collegeId: reqRow.collegeId,
+        requesterId: reqRow.requesterId,
+        providerId: bidRow.providerId,
+      });
+
       return {
         acceptedBidId: bidRow.id,
         agreementId: agreement.id,
         requestId: reqRow.id,
+        collegeId: reqRow.collegeId,
+        requesterId: reqRow.requesterId,
+        providerId: bidRow.providerId,
       };
     });
 
@@ -861,6 +899,36 @@ export async function acceptBid(params: { bidId: string; auth: AuthContext }) {
         select: BID_WITH_PROVIDER_SELECT,
       }),
       getAgreementById({ agreementId, auth: params.auth }),
+    ]);
+
+    await Promise.allSettled([
+      postJobSystemMessage({
+        jobId: agreement.id,
+        collegeId: agreement.collegeId,
+        requesterId: agreement.requesterId,
+        providerId: agreement.providerId,
+        body: `Proposal accepted for "${agreement.assignmentRequest.title}". Use this job chat to coordinate milestones and deliverables.`,
+        metadata: {
+          event: JobActivityType.JOB_AWARDED,
+          jobId: agreement.id,
+        },
+      }),
+      createAndDispatchNotification({
+        userId: agreement.providerId,
+        type: NotificationType.BID_ACCEPTED,
+        title: "Proposal accepted!",
+        body: `Your proposal for "${agreement.assignmentRequest.title}" was accepted.`,
+        actionUrl: `/jobs/${agreement.id}`,
+        entityType: "JOB",
+        entityId: agreement.id,
+        email: {
+          subject: `Proposal accepted: "${agreement.assignmentRequest.title}"`,
+          heading: "Congratulations — your proposal was accepted",
+          body: `Your bid on "${agreement.assignmentRequest.title}" has been accepted. Open the job workspace or job chat to start working.`,
+          ctaLabel: "Open Job Workspace",
+          actionPath: `/jobs/${agreement.id}`,
+        },
+      }),
     ]);
 
     return {

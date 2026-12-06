@@ -87,6 +87,34 @@ enum JobActivityType {
   REVIEW_SUBMITTED
 }
 
+enum ConversationType {
+  DIRECT
+  JOB
+  PRODUCT
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  FILE
+  SYSTEM
+}
+
+enum NotificationType {
+  NEW_MESSAGE
+  BID_RECEIVED
+  BID_ACCEPTED
+  JOB_STARTED
+  DELIVERABLE_SUBMITTED
+  REVISION_REQUESTED
+  JOB_COMPLETED
+  JOB_CANCELLED
+  CANCELLATION_REQUESTED
+  CANCELLATION_REJECTED
+  REVIEW_RECEIVED
+  SYSTEM_ANNOUNCEMENT
+}
+
 model User {
   id              String        @id @default(cuid())
   email           String        @unique
@@ -115,6 +143,9 @@ model User {
   jobActivities           JobActivity[]            @relation("JobActivityActor")
   reviewsGiven            JobReview[]              @relation("ReviewsGiven")
   reviewsReceived         JobReview[]              @relation("ReviewsReceived")
+  conversationParticipants ConversationParticipant[]
+  sentMessages            Message[]                @relation("SentMessages")
+  notifications           Notification[]
 
   @@index([accountStatus])
   @@map("users")
@@ -162,6 +193,7 @@ model College {
   assignmentRequests AssignmentRequest[]
   bids               Bid[]
   agreements         JobAgreement[]
+  conversations      Conversation[]
 
   @@index([isActive, name])
   @@index([isActive, shortName])
@@ -356,6 +388,7 @@ model JobAgreement {
   cancellationRequests JobCancellationRequest[]
   activities           JobActivity[]
   reviews              JobReview[]
+  conversation         Conversation?
 
   @@index([requesterId, status, createdAt])
   @@index([providerId, status, createdAt])
@@ -455,4 +488,102 @@ model JobReview {
   @@unique([jobId, reviewerId])
   @@index([revieweeId, createdAt])
   @@map("job_reviews")
+}
+
+model Conversation {
+  id                  String           @id @default(cuid())
+  type                ConversationType
+  collegeId           String
+  directPairKey       String?          @unique
+  jobAgreementId      String?          @unique
+  productListingId    String?
+  productContextTitle String?
+  lastMessageId       String?
+  lastMessagePreview  String?
+  lastMessageAt       DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  college      College                   @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  jobAgreement JobAgreement?             @relation(fields: [jobAgreementId], references: [id], onDelete: Cascade)
+  participants ConversationParticipant[]
+  messages     Message[]
+
+  @@index([type, lastMessageAt])
+  @@index([collegeId, type, lastMessageAt])
+  @@index([productListingId])
+  @@map("conversations")
+}
+
+model ConversationParticipant {
+  id                String    @id @default(cuid())
+  conversationId    String
+  userId            String
+  unreadCount       Int       @default(0)
+  lastReadMessageId String?
+  lastReadAt        DateTime?
+  lastEmailedAt     DateTime?
+  joinedAt          DateTime  @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId, unreadCount])
+  @@index([userId, joinedAt])
+  @@map("conversation_participants")
+}
+
+model Message {
+  id             String      @id @default(cuid())
+  conversationId String
+  senderId       String?
+  type           MessageType @default(TEXT)
+  body           String?
+  metadata       Json?
+  createdAt      DateTime    @default(now())
+
+  conversation Conversation        @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User?               @relation("SentMessages", fields: [senderId], references: [id], onDelete: SetNull)
+  attachments  MessageAttachment[]
+
+  @@index([conversationId, createdAt])
+  @@index([senderId, createdAt])
+  @@map("messages")
+}
+
+model MessageAttachment {
+  id           String   @id @default(cuid())
+  messageId    String
+  storageKey   String   @unique
+  originalName String
+  mimeType     String
+  sizeBytes    Int
+  isImage      Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+  @@map("message_attachments")
+}
+
+model Notification {
+  id         String           @id @default(cuid())
+  userId     String
+  type       NotificationType
+  title      String
+  body       String
+  actionUrl  String?
+  entityType String?
+  entityId   String?
+  isRead     Boolean          @default(false)
+  readAt     DateTime?
+  createdAt  DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@index([userId, createdAt])
+  @@map("notifications")
 }
