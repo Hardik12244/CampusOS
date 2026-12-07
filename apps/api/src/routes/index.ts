@@ -1,8 +1,10 @@
 import { Router } from "express";
+import { requireAuth, requireVerifiedEmail } from "../middleware/auth.js";
 import { adminRouter } from "../modules/admin/admin.routes.js";
 import { agreementsRouter } from "../modules/agreements/agreements.routes.js";
 import { assignmentsRouter } from "../modules/assignments/assignments.routes.js";
 import { authRouter } from "../modules/auth/auth.routes.js";
+import { getPublicBiddingInsightsController } from "../modules/bids/bids.controller.js";
 import { bidsRouter } from "../modules/bids/bids.routes.js";
 import { collegesRouter } from "../modules/colleges/colleges.routes.js";
 import { jobsRouter } from "../modules/jobs/jobs.routes.js";
@@ -19,6 +21,12 @@ apiRouter.use("/colleges", collegesRouter);
 apiRouter.use("/profiles", profilesRouter);
 apiRouter.use("/admin", adminRouter);
 apiRouter.use("/assignment-requests", assignmentsRouter);
+apiRouter.get(
+  "/assignments/:requestId/bidding-insights",
+  requireAuth,
+  requireVerifiedEmail,
+  getPublicBiddingInsightsController,
+);
 apiRouter.use("/bids", bidsRouter);
 apiRouter.use("/agreements", agreementsRouter);
 apiRouter.use("/jobs", jobsRouter);

@@ -11,6 +11,7 @@ import {
   formatInrFromPaise,
   getAttachmentAccessUrl,
   getJobDeliverableAccessUrl,
+  validateAssignmentDescription,
 } from "./assignments";
 
 void describe("Assignment frontend helpers", () => {
@@ -51,5 +52,26 @@ void describe("Assignment frontend helpers", () => {
     const dlUrl = getAttachmentAccessUrl("req_123", "att_456", true);
     assert.ok(viewUrl.endsWith("/api/assignment-requests/req_123/attachments/att_456"));
     assert.ok(dlUrl.endsWith("/api/assignment-requests/req_123/attachments/att_456?download=1"));
+  });
+
+  void it("validates detailed description length consistently without blocking short valid boundaries", () => {
+    assert.equal(validateAssignmentDescription(""), "Description must be at least 20 characters");
+    assert.equal(
+      validateAssignmentDescription("Too short text"),
+      "Description must be at least 20 characters",
+    );
+    assert.equal(
+      validateAssignmentDescription("   19 chars exactly!   "),
+      "Description must be at least 20 characters",
+    );
+    assert.equal(validateAssignmentDescription("12345678901234567890"), null);
+    assert.equal(
+      validateAssignmentDescription("Please prepare handwritten OS Unit 1 notes with diagrams."),
+      null,
+    );
+    assert.equal(
+      validateAssignmentDescription("a".repeat(4001)),
+      "Description must be at most 4000 characters",
+    );
   });
 });

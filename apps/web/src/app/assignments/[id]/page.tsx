@@ -14,7 +14,7 @@ import { AgreementSummaryCard } from "@/components/assignments/AgreementSummaryC
 import { AssignmentDetailClient } from "@/components/assignments/AssignmentDetailClient";
 import { AttachmentList } from "@/components/assignments/AttachmentList";
 import { LocalDateTime } from "@/components/assignments/LocalDateTime";
-import { ProviderBidSection } from "@/components/assignments/ProviderBidSection";
+import { MakerBiddingWorkspace } from "@/components/assignments/MakerBiddingWorkspace";
 import { ReceivedProposalsSection } from "@/components/assignments/ReceivedProposalsSection";
 import { StatusBadge } from "@/components/assignments/StatusBadge";
 import { Avatar } from "@/components/ui/Avatar";
@@ -26,6 +26,8 @@ import { getServerAssignmentRequest, getServerAuth } from "@/lib/server-auth";
 interface AssignmentDetailPageProps {
   params: Promise<{ id: string }>;
 }
+
+export const dynamic = "force-dynamic";
 
 export default async function AssignmentDetailPage({ params }: AssignmentDetailPageProps) {
   const { id } = await params;
@@ -42,6 +44,10 @@ export default async function AssignmentDetailPage({ params }: AssignmentDetailP
   if (forbidden || !request) {
     notFound();
   }
+
+  const isRequestCreator = request.requesterId
+    ? auth.user.id === request.requesterId
+    : request.isOwner;
 
   const category = CATEGORY_MAP[request.category];
   const academicParts = [
@@ -62,13 +68,21 @@ export default async function AssignmentDetailPage({ params }: AssignmentDetailP
             Back to Marketplace
           </Link>
 
-          {request.isOwner && (
-            <Link
-              href="/my-requests"
-              className="text-xs font-medium text-[#57534E] underline underline-offset-4 hover:text-[#171717]"
-            >
-              Manage in My Requests
-            </Link>
+          {isRequestCreator && (
+            <div className="flex flex-wrap items-center gap-3">
+              <a
+                href="#received-bids"
+                className="text-xs font-semibold text-[#2F5200] underline underline-offset-4 hover:text-[#171717]"
+              >
+                View received bids ({request.proposalCount})
+              </a>
+              <Link
+                href="/my-requests"
+                className="text-xs font-medium text-[#57534E] underline underline-offset-4 hover:text-[#171717]"
+              >
+                Manage in My Requests
+              </Link>
+            </div>
           )}
         </div>
 
@@ -102,6 +116,11 @@ export default async function AssignmentDetailPage({ params }: AssignmentDetailP
               <p className="mt-1.5 text-xl font-semibold text-[#171717]">
                 {formatInrFromPaise(request.budgetPaise)}
               </p>
+              {request.originalBudgetPaise !== request.budgetPaise && (
+                <p className="mt-0.5 text-xs font-medium text-[#2F5200]">
+                  Originally {formatInrFromPaise(request.originalBudgetPaise)}
+                </p>
+              )}
               <p className="mt-0.5 text-xs text-[#57534E]">
                 {request.isBudgetFlexible
                   ? "Flexible · open to discussion"
@@ -134,9 +153,9 @@ export default async function AssignmentDetailPage({ params }: AssignmentDetailP
             </div>
           </div>
 
-          {request.isOwner && (
+          {isRequestCreator && (
             <div className="border-t border-[#F4F3EF] pt-4">
-              <AssignmentDetailClient request={request} />
+              <AssignmentDetailClient request={request} currentUserId={auth.user.id} />
             </div>
           )}
         </Card>
@@ -147,7 +166,7 @@ export default async function AssignmentDetailPage({ params }: AssignmentDetailP
               <AgreementSummaryCard
                 agreement={request.agreement}
                 requestTitle={request.title}
-                viewerRole={request.isOwner ? "REQUESTER" : "PROVIDER"}
+                viewerRole={isRequestCreator ? "REQUESTER" : "PROVIDER"}
               />
             )}
 
@@ -180,14 +199,10 @@ export default async function AssignmentDetailPage({ params }: AssignmentDetailP
               <AttachmentList requestId={request.id} attachments={request.attachments} />
             </Card>
 
-            {request.isOwner ? (
-              <ReceivedProposalsSection request={request} />
+            {isRequestCreator ? (
+              <ReceivedProposalsSection request={request} currentUserId={auth.user.id} />
             ) : (
-              !(
-                request.status === "AWARDED" &&
-                request.isSelectedProvider &&
-                request.agreement
-              ) && <ProviderBidSection request={request} />
+              <MakerBiddingWorkspace request={request} currentUserId={auth.user.id} />
             )}
           </div>
 

@@ -31,9 +31,20 @@ import { AgreementSummaryCard } from "./AgreementSummaryCard";
 import { BidStatusBadge } from "./BidStatusBadge";
 import { LocalDateTime } from "./LocalDateTime";
 
-export function ProviderBidSection({ request }: { request: AssignmentRequestItem }) {
+export function ProviderBidSection({
+  request,
+  currentUserId,
+  onBidMutated,
+}: {
+  request: AssignmentRequestItem;
+  currentUserId?: string;
+  onBidMutated?: () => void;
+}) {
   const router = useRouter();
   const { showToast } = useToast();
+
+  const isRequestCreator =
+    currentUserId && request.requesterId ? request.requesterId === currentUserId : request.isOwner;
 
   const [myBid, setMyBid] = useState<MyBidSummaryItem | null>(request.myBid ?? null);
   const [priceRupees, setPriceRupees] = useState(
@@ -49,7 +60,7 @@ export function ProviderBidSection({ request }: { request: AssignmentRequestItem
   const [withdrawing, setWithdrawing] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  if (request.isOwner) {
+  if (isRequestCreator) {
     return null;
   }
 
@@ -105,6 +116,7 @@ export function ProviderBidSection({ request }: { request: AssignmentRequestItem
         title: "Proposal submitted",
         description: "The requester can now review and compare your bid.",
       });
+      onBidMutated?.();
       router.refresh();
     } catch (error) {
       setFormError(
@@ -143,6 +155,7 @@ export function ProviderBidSection({ request }: { request: AssignmentRequestItem
         tone: "success",
         title: "Proposal updated",
       });
+      onBidMutated?.();
       router.refresh();
     } catch (error) {
       setFormError(
@@ -175,6 +188,7 @@ export function ProviderBidSection({ request }: { request: AssignmentRequestItem
         title: "Proposal withdrawn",
         description: "Your withdrawn bid is kept in your bid history.",
       });
+      onBidMutated?.();
       router.refresh();
     } catch (error) {
       showToast({

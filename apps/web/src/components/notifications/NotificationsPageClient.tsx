@@ -6,6 +6,7 @@ import {
   CheckCheck,
   FileCheck2,
   Gavel,
+  IndianRupee,
   Loader2,
   MessageSquare,
   RotateCcw,
@@ -34,6 +35,10 @@ function getNotificationVisual(type: NotificationType) {
     case "BID_RECEIVED":
     case "BID_ACCEPTED":
       return { icon: Gavel, label: "Proposal", tone: "lime" as const };
+    case "BID_REJECTED":
+      return { icon: Gavel, label: "Declined", tone: "neutral" as const };
+    case "BUDGET_UPDATED":
+      return { icon: IndianRupee, label: "Budget", tone: "butter" as const };
     case "DELIVERABLE_SUBMITTED":
     case "JOB_COMPLETED":
       return { icon: FileCheck2, label: "Delivery", tone: "lime" as const };
@@ -53,12 +58,8 @@ function getNotificationVisual(type: NotificationType) {
 export function NotificationsPageClient() {
   const router = useRouter();
   const { showToast } = useToast();
-  const {
-    unreadNotificationCount,
-    markNotificationRead,
-    markAllNotificationsRead,
-    subscribe,
-  } = useRealtime();
+  const { unreadNotificationCount, markNotificationRead, markAllNotificationsRead, subscribe } =
+    useRealtime();
 
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [page, setPage] = useState(1);
@@ -99,8 +100,7 @@ export function NotificationsPageClient() {
         showToast({
           tone: "error",
           title: "Could not load notifications",
-          description:
-            error instanceof ApiClientError ? error.message : "Please try refreshing.",
+          description: error instanceof ApiClientError ? error.message : "Please try refreshing.",
         });
       });
 
@@ -274,7 +274,10 @@ export function NotificationsPageClient() {
                           <p className="text-sm font-semibold text-[#171717]">{item.title}</p>
                           <Badge tone={visual.tone}>{visual.label}</Badge>
                           {!item.isRead && (
-                            <span className="h-2 w-2 rounded-full bg-[#171717]" aria-label="Unread" />
+                            <span
+                              className="h-2 w-2 rounded-full bg-[#171717]"
+                              aria-label="Unread"
+                            />
                           )}
                         </div>
                         <span className="text-xs text-[#78716C]">

@@ -1,8 +1,12 @@
 import type { Server as HttpServer } from "node:http";
-import { getPrismaClient } from "@campus-os/database";
+import { AssignmentRequestStatus, getPrismaClient } from "@campus-os/database";
 import { Server, type Socket } from "socket.io";
 import { env } from "../config/env.js";
-import { resolveAuthenticatedSessionFromToken, type AuthContext } from "../middleware/auth.js";
+import {
+  hasCollegeAccess,
+  resolveAuthenticatedSessionFromToken,
+  type AuthContext,
+} from "../middleware/auth.js";
 import { logger } from "../utils/logger.js";
 
 interface SocketData {
@@ -11,8 +15,18 @@ interface SocketData {
   activeConversationId: string | null;
 }
 
-type TypedSocket = Socket<Record<string, never>, Record<string, never>, Record<string, never>, SocketData>;
-type TypedServer = Server<Record<string, never>, Record<string, never>, Record<string, never>, SocketData>;
+type TypedSocket = Socket<
+  Record<string, never>,
+  Record<string, never>,
+  Record<string, never>,
+  SocketData
+>;
+type TypedServer = Server<
+  Record<string, never>,
+  Record<string, never>,
+  Record<string, never>,
+  SocketData
+>;
 
 let ioServer: TypedServer | null = null;
 const userSocketIds = new Map<string, Set<string>>();
@@ -86,7 +100,11 @@ function setActiveConversationForSocket(
   }
 }
 
-function trackUserDisconnect(userId: string, socketId: string, activeConversationId: string | null): void {
+function trackUserDisconnect(
+  userId: string,
+  socketId: string,
+  activeConversationId: string | null,
+): void {
   setActiveConversationForSocket(userId, activeConversationId, null);
   const sockets = userSocketIds.get(userId);
   if (!sockets) {
@@ -119,12 +137,20 @@ export function getConversationRoom(conversationId: string): string {
   return `conversation:${conversationId}`;
 }
 
+export function getAssignmentRoom(requestId: string): string {
+  return `assignment:${requestId}`;
+}
+
 export function emitToUser(userId: string, event: string, payload: unknown): void {
   ioServer?.to(getUserRoom(userId)).emit(event, payload);
 }
 
 export function emitToConversation(conversationId: string, event: string, payload: unknown): void {
   ioServer?.to(getConversationRoom(conversationId)).emit(event, payload);
+}
+
+export function emitToAssignment(requestId: string, event: string, payload: unknown): void {
+  ioServer?.to(getAssignmentRoom(requestId)).emit(event, payload);
 }
 
 export function getSocketServer(): TypedServer | null {
@@ -164,6 +190,14 @@ function extractConversationId(payload: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function extractRequestId(payload: unknown): string {
+  if (typeof payload !== "object" || payload === null) {
+    return "";
+  }
+  const value = (payload as { requestId?: unknown }).requestId;
+  return typeof value === "string" ? value.trim() : "";
+}
+
 export function initSocketServer(httpServer: HttpServer): TypedServer {
   if (ioServer) {
     return ioServer;
@@ -189,10 +223,7 @@ export function initSocketServer(httpServer: HttpServer): TypedServer {
 
     socket.on(
       "conversation:join",
-      (
-        payload: unknown,
-        ack?: (response: { ok: boolean; error?: string }) => void,
-      ) => {
+      (payload: unknown, ack?: (response: { ok: boolean; error?: string }) => void) => {
         const conversationId = extractConversationId(payload);
         if (!conversationId) {
           ack?.({ ok: false, error: "INVALID_CONVERSATION_ID" });
@@ -219,7 +250,11 @@ export function initSocketServer(httpServer: HttpServer): TypedServer {
 
             await socket.join(getConversationRoom(conversationId));
             socket.data.joinedConversations.add(conversationId);
-            setActiveConversationForSocket(userId, socket.data.activeConversationId, conversationId);
+            setActiveConversationForSocket(
+              userId,
+              socket.data.activeConversationId,
+              conversationId,
+            );
             socket.data.activeConversationId = conversationId;
             ack?.({ ok: true });
           } catch (error) {
@@ -258,6 +293,54 @@ export function initSocketServer(httpServer: HttpServer): TypedServer {
 
       setActiveConversationForSocket(userId, socket.data.activeConversationId, conversationId);
       socket.data.activeConversationId = conversationId;
+    });
+
+    socket.on(
+      "assignment:join",
+      (payload: unknown, ack?: (response: { ok: boolean; error?: string }) => void) => {
+        const requestId = extractRequestId(payload);
+        if (!requestId) {
+          ack?.({ ok: false, error: "INVALID_REQUEST_ID" });
+          return;
+        }
+
+        void (async () => {
+          try {
+            const prisma = getPrismaClient();
+            const reqRow = await prisma.assignmentRequest.findFirst({
+              where: {
+                id: requestId,
+                deletedAt: null,
+                status: { not: AssignmentRequestStatus.DELETED },
+              },
+              select: { collegeId: true },
+            });
+
+            if (!reqRow || !hasCollegeAccess(socket.data.auth, reqRow.collegeId)) {
+              ack?.({ ok: false, error: "FORBIDDEN" });
+              return;
+            }
+
+            await socket.join(getAssignmentRoom(requestId));
+            ack?.({ ok: true });
+          } catch (error) {
+            logger.warn("Failed to join assignment room", {
+              userId,
+              requestId,
+              message: error instanceof Error ? error.message : "Unknown error",
+            });
+            ack?.({ ok: false, error: "INTERNAL_ERROR" });
+          }
+        })();
+      },
+    );
+
+    socket.on("assignment:leave", (payload: unknown) => {
+      const requestId = extractRequestId(payload);
+      if (!requestId) {
+        return;
+      }
+      void socket.leave(getAssignmentRoom(requestId));
     });
 
     socket.on("disconnect", () => {

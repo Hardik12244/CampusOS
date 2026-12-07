@@ -5,6 +5,7 @@ import {
   browseAssignmentsQuerySchema,
   createAssignmentSchema,
   myAssignmentsQuerySchema,
+  updateAssignmentBudgetSchema,
   updateAssignmentSchema,
 } from "./assignments.schemas.js";
 import {
@@ -14,6 +15,7 @@ import {
   getAssignmentRequestById,
   getAttachmentForDownload,
   getMyAssignmentRequests,
+  updateAssignmentBudget,
   updateAssignmentRequest,
   type UploadedFileInput,
 } from "./assignments.service.js";
@@ -118,6 +120,26 @@ export async function updateAssignmentController(req: Request, res: Response): P
     auth: req.auth,
     input,
     files,
+  });
+
+  res.status(200).json({ request });
+}
+
+export async function updateAssignmentBudgetController(req: Request, res: Response): Promise<void> {
+  if (!req.auth) {
+    throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
+  }
+
+  const requestId = typeof req.params.id === "string" ? req.params.id : "";
+  if (!requestId) {
+    throw new AppError(400, "INVALID_REQUEST_ID", "Assignment request ID is required");
+  }
+
+  const input = updateAssignmentBudgetSchema.parse(req.body);
+  const request = await updateAssignmentBudget({
+    requestId,
+    auth: req.auth,
+    input,
   });
 
   res.status(200).json({ request });

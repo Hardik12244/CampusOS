@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import {
   AssignmentRequestStatus,
   BidStatus,
+  NotificationType,
   type Prisma,
   getPrismaClient,
 } from "@campus-os/database";
@@ -15,11 +16,14 @@ import {
   uploadAssignmentAttachmentObject,
   type UploadedAttachmentMetadata,
 } from "../../services/storage/storage.service.js";
+import { createAndDispatchNotification } from "../notifications/notifications.service.js";
+import { emitToAssignment } from "../../realtime/socket.js";
 import type {
   AssignmentSortOption,
   BrowseAssignmentsQuery,
   CreateAssignmentInput,
   MyAssignmentsQuery,
+  UpdateAssignmentBudgetInput,
   UpdateAssignmentInput,
 } from "./assignments.schemas.js";
 
@@ -30,6 +34,7 @@ const ASSIGNMENT_REQUEST_SELECT = {
   additionalInstructions: true,
   category: true,
   budgetPaise: true,
+  originalBudgetPaise: true,
   isBudgetFlexible: true,
   deadline: true,
   status: true,
@@ -96,6 +101,17 @@ const ASSIGNMENT_REQUEST_SELECT = {
           status: { not: BidStatus.WITHDRAWN },
         },
       },
+    },
+  },
+  budgetHistory: {
+    orderBy: { createdAt: "desc" },
+    take: 20,
+    select: {
+      id: true,
+      previousBudgetPaise: true,
+      newBudgetPaise: true,
+      reason: true,
+      createdAt: true,
     },
   },
   agreement: {
@@ -169,11 +185,14 @@ function serializeAssignmentRequest(row: AssignmentRow, currentUserId: string) {
     additionalInstructions: row.additionalInstructions,
     category: row.category,
     budgetPaise: row.budgetPaise,
+    originalBudgetPaise: row.originalBudgetPaise ?? row.budgetPaise,
     isBudgetFlexible: row.isBudgetFlexible,
+    budgetHistory: isOwner ? row.budgetHistory : [],
     deadline: row.deadline,
     status: row.status,
     awardedAt: row.awardedAt,
     collegeId: row.collegeId,
+    requesterId: row.requesterId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     isOwner,
@@ -287,6 +306,7 @@ export async function createAssignmentRequest(params: {
           additionalInstructions: params.input.additionalInstructions ?? null,
           category: params.input.category,
           budgetPaise: params.input.budgetPaise,
+          originalBudgetPaise: params.input.budgetPaise,
           isBudgetFlexible: params.input.isBudgetFlexible,
           deadline: params.input.deadline,
           status: AssignmentRequestStatus.OPEN,
@@ -409,19 +429,74 @@ export async function getMyAssignmentRequests(params: {
         : query.status,
   };
 
-  const [total, rows] = await Promise.all([
-    prisma.assignmentRequest.count({ where }),
-    prisma.assignmentRequest.findMany({
-      where,
-      orderBy: [{ createdAt: "desc" }],
-      skip: offset,
-      take: query.limit,
-      select: ASSIGNMENT_REQUEST_SELECT,
-    }),
-  ]);
+  const total = await prisma.assignmentRequest.count({ where });
+  const rows = await prisma.assignmentRequest.findMany({
+    where,
+    orderBy: [{ createdAt: "desc" }],
+    skip: offset,
+    take: query.limit,
+    select: ASSIGNMENT_REQUEST_SELECT,
+  });
+
+  const requestIds = rows.map((row) => row.id);
+  const activeBidsByRequest = new Map<string, number[]>();
+  const unreadNotifByRequest = new Map<string, number>();
+
+  if (requestIds.length > 0) {
+    const activeBidRows = await prisma.bid.findMany({
+      where: {
+        assignmentRequestId: { in: requestIds },
+        status: BidStatus.PENDING,
+      },
+      select: {
+        assignmentRequestId: true,
+        proposedPricePaise: true,
+      },
+    });
+    for (const bid of activeBidRows) {
+      const list = activeBidsByRequest.get(bid.assignmentRequestId) ?? [];
+      list.push(bid.proposedPricePaise);
+      activeBidsByRequest.set(bid.assignmentRequestId, list);
+    }
+
+    const unreadRows = await prisma.notification.groupBy({
+      by: ["entityId"],
+      where: {
+        userId: params.requesterId,
+        type: NotificationType.BID_RECEIVED,
+        isRead: false,
+        entityId: { in: requestIds },
+      },
+      _count: { _all: true },
+    });
+    for (const notif of unreadRows) {
+      if (notif.entityId) {
+        unreadNotifByRequest.set(notif.entityId, notif._count._all);
+      }
+    }
+  }
 
   return {
-    requests: rows.map((row) => serializeAssignmentRequest(row, params.requesterId)),
+    requests: rows.map((row) => {
+      const serialized = serializeAssignmentRequest(row, params.requesterId);
+      const activePrices = activeBidsByRequest.get(row.id) ?? [];
+      const activeBidCount = activePrices.length;
+      const sum = activePrices.reduce((acc, price) => acc + price, 0);
+
+      return {
+        ...serialized,
+        pendingProposalCount: activeBidCount,
+        unreadBidNotificationCount: unreadNotifByRequest.get(row.id) ?? 0,
+        bidInsights: {
+          originalBudgetPaise: serialized.originalBudgetPaise,
+          currentBudgetPaise: serialized.budgetPaise,
+          lowestBidPaise: activeBidCount > 0 ? Math.min(...activePrices) : null,
+          highestBidPaise: activeBidCount > 0 ? Math.max(...activePrices) : null,
+          averageBidPaise: activeBidCount > 0 ? Math.round(sum / activeBidCount) : null,
+          activeBidCount,
+        },
+      };
+    }),
     pagination: {
       total,
       page: query.page,
@@ -577,8 +652,11 @@ export async function updateAssignmentRequest(params: {
 
   const uploadedNew = await uploadValidatedFiles(existing.id, params.files);
 
+  const budgetChanged =
+    params.input.budgetPaise !== undefined && params.input.budgetPaise !== existing.budgetPaise;
+
   try {
-    const updated = await prisma.$transaction(async (tx) => {
+    const { updated, pendingBidderIds } = await prisma.$transaction(async (tx) => {
       if (attachmentsToRemove.length > 0) {
         await tx.assignmentAttachment.deleteMany({
           where: {
@@ -600,7 +678,18 @@ export async function updateAssignmentRequest(params: {
         });
       }
 
-      return tx.assignmentRequest.update({
+      if (budgetChanged && params.input.budgetPaise !== undefined) {
+        await tx.assignmentBudgetHistory.create({
+          data: {
+            assignmentRequestId: existing.id,
+            previousBudgetPaise: existing.budgetPaise,
+            newBudgetPaise: params.input.budgetPaise,
+            changedById: params.auth.user.id,
+          },
+        });
+      }
+
+      const updatedRow = await tx.assignmentRequest.update({
         where: { id: existing.id },
         data: {
           ...(params.input.title !== undefined ? { title: params.input.title } : {}),
@@ -612,7 +701,12 @@ export async function updateAssignmentRequest(params: {
             : {}),
           ...(params.input.category !== undefined ? { category: params.input.category } : {}),
           ...(params.input.budgetPaise !== undefined
-            ? { budgetPaise: params.input.budgetPaise }
+            ? {
+                budgetPaise: params.input.budgetPaise,
+                ...(existing.originalBudgetPaise === null
+                  ? { originalBudgetPaise: existing.budgetPaise }
+                  : {}),
+              }
             : {}),
           ...(params.input.isBudgetFlexible !== undefined
             ? { isBudgetFlexible: params.input.isBudgetFlexible }
@@ -622,11 +716,43 @@ export async function updateAssignmentRequest(params: {
         },
         select: ASSIGNMENT_REQUEST_SELECT,
       });
+
+      const bidderRows = budgetChanged
+        ? await tx.bid.findMany({
+            where: {
+              assignmentRequestId: existing.id,
+              status: BidStatus.PENDING,
+            },
+            select: { providerId: true },
+          })
+        : [];
+
+      return {
+        updated: updatedRow,
+        pendingBidderIds: bidderRows.map((b) => b.providerId),
+      };
     });
 
     await Promise.all(
       attachmentsToRemove.map((att) => deleteStoredObject(att.storageKey).catch(() => undefined)),
     );
+
+    if (budgetChanged && pendingBidderIds.length > 0) {
+      await notifyPendingBiddersOfBudgetUpdate({
+        requestId: updated.id,
+        requestTitle: updated.title,
+        previousBudgetPaise: existing.budgetPaise,
+        newBudgetPaise: updated.budgetPaise,
+        recipientIds: pendingBidderIds,
+      });
+    }
+
+    if (budgetChanged || params.input.status !== undefined) {
+      emitToAssignment(updated.id, "bidding:updated", {
+        requestId: updated.id,
+        event: budgetChanged ? "budget_updated" : "status_updated",
+      });
+    }
 
     return serializeAssignmentRequest(updated, params.auth.user.id);
   } catch (error) {
@@ -635,6 +761,153 @@ export async function updateAssignmentRequest(params: {
     );
     throw error;
   }
+}
+
+async function notifyPendingBiddersOfBudgetUpdate(params: {
+  requestId: string;
+  requestTitle: string;
+  previousBudgetPaise: number;
+  newBudgetPaise: number;
+  recipientIds: string[];
+}) {
+  const prevInr = (params.previousBudgetPaise / 100).toLocaleString("en-IN");
+  const nextInr = (params.newBudgetPaise / 100).toLocaleString("en-IN");
+  const uniqueIds = [...new Set(params.recipientIds)];
+
+  await Promise.allSettled(
+    uniqueIds.map((userId) =>
+      createAndDispatchNotification({
+        userId,
+        type: NotificationType.BUDGET_UPDATED,
+        title: "Request budget updated",
+        body: `Budget for "${params.requestTitle}" was updated from ₹${prevInr} to ₹${nextInr}.`,
+        actionUrl: `/assignments/${params.requestId}`,
+        entityType: "ASSIGNMENT_REQUEST",
+        entityId: params.requestId,
+      }),
+    ),
+  );
+}
+
+export async function updateAssignmentBudget(params: {
+  requestId: string;
+  auth: AuthContext;
+  input: UpdateAssignmentBudgetInput;
+}) {
+  const prisma = getPrismaClient();
+
+  const existing = await prisma.assignmentRequest.findFirst({
+    where: {
+      id: params.requestId,
+      deletedAt: null,
+      status: { not: AssignmentRequestStatus.DELETED },
+    },
+    select: {
+      id: true,
+      title: true,
+      requesterId: true,
+      collegeId: true,
+      status: true,
+      budgetPaise: true,
+      originalBudgetPaise: true,
+      isBudgetFlexible: true,
+    },
+  });
+
+  if (!existing || !hasCollegeAccess(params.auth, existing.collegeId)) {
+    throw new AppError(404, "REQUEST_NOT_FOUND", "Assignment request not found");
+  }
+
+  if (existing.requesterId !== params.auth.user.id) {
+    throw new AppError(403, "FORBIDDEN", "Only the request owner can update the budget");
+  }
+
+  if (existing.status === AssignmentRequestStatus.AWARDED) {
+    throw new AppError(
+      409,
+      "REQUEST_ALREADY_AWARDED",
+      "Budget cannot be modified after a proposal has been accepted and awarded",
+    );
+  }
+
+  if (existing.status === AssignmentRequestStatus.CANCELLED) {
+    throw new AppError(400, "REQUEST_CANCELLED", "Cancelled assignment requests cannot be edited");
+  }
+
+  const budgetChanged = params.input.budgetPaise !== existing.budgetPaise;
+  const flexibilityChanged =
+    params.input.isBudgetFlexible !== undefined &&
+    params.input.isBudgetFlexible !== existing.isBudgetFlexible;
+
+  if (!budgetChanged && !flexibilityChanged) {
+    const unchanged = await prisma.assignmentRequest.findUniqueOrThrow({
+      where: { id: existing.id },
+      select: ASSIGNMENT_REQUEST_SELECT,
+    });
+    return serializeAssignmentRequest(unchanged, params.auth.user.id);
+  }
+
+  const { updated, pendingBidderIds } = await prisma.$transaction(async (tx) => {
+    if (budgetChanged) {
+      await tx.assignmentBudgetHistory.create({
+        data: {
+          assignmentRequestId: existing.id,
+          previousBudgetPaise: existing.budgetPaise,
+          newBudgetPaise: params.input.budgetPaise,
+          changedById: params.auth.user.id,
+          reason: params.input.reason ?? null,
+        },
+      });
+    }
+
+    const updatedRow = await tx.assignmentRequest.update({
+      where: { id: existing.id },
+      data: {
+        budgetPaise: params.input.budgetPaise,
+        ...(existing.originalBudgetPaise === null
+          ? { originalBudgetPaise: existing.budgetPaise }
+          : {}),
+        ...(params.input.isBudgetFlexible !== undefined
+          ? { isBudgetFlexible: params.input.isBudgetFlexible }
+          : {}),
+      },
+      select: ASSIGNMENT_REQUEST_SELECT,
+    });
+
+    const bidderRows = budgetChanged
+      ? await tx.bid.findMany({
+          where: {
+            assignmentRequestId: existing.id,
+            status: BidStatus.PENDING,
+          },
+          select: { providerId: true },
+        })
+      : [];
+
+    return {
+      updated: updatedRow,
+      pendingBidderIds: bidderRows.map((b) => b.providerId),
+    };
+  });
+
+  if (budgetChanged && pendingBidderIds.length > 0) {
+    await notifyPendingBiddersOfBudgetUpdate({
+      requestId: updated.id,
+      requestTitle: updated.title,
+      previousBudgetPaise: existing.budgetPaise,
+      newBudgetPaise: updated.budgetPaise,
+      recipientIds: pendingBidderIds,
+    });
+  }
+
+  if (budgetChanged) {
+    emitToAssignment(updated.id, "bidding:updated", {
+      requestId: updated.id,
+      event: "budget_updated",
+    });
+  }
+
+  return serializeAssignmentRequest(updated, params.auth.user.id);
 }
 
 export async function deleteAssignmentRequest(params: { requestId: string; auth: AuthContext }) {

@@ -2,7 +2,12 @@ import { Router } from "express";
 import multer from "multer";
 import { env } from "../../config/env.js";
 import { requireAuth, requireVerifiedEmail } from "../../middleware/auth.js";
-import { createBidController, listRequestBidsController } from "../bids/bids.controller.js";
+import {
+  createBidController,
+  getPublicBiddingInsightsController,
+  getRequestBidsInsightsController,
+  listRequestBidsController,
+} from "../bids/bids.controller.js";
 import {
   browseAssignmentsController,
   createAssignmentController,
@@ -10,6 +15,7 @@ import {
   downloadAttachmentController,
   getAssignmentController,
   myAssignmentsController,
+  updateAssignmentBudgetController,
   updateAssignmentController,
 } from "./assignments.controller.js";
 
@@ -35,7 +41,10 @@ assignmentsRouter.post(
 );
 assignmentsRouter.get("/:id", getAssignmentController);
 assignmentsRouter.get("/:requestId/bids", listRequestBidsController);
+assignmentsRouter.get("/:requestId/bids/insights", getRequestBidsInsightsController);
+assignmentsRouter.get("/:requestId/bidding-insights", getPublicBiddingInsightsController);
 assignmentsRouter.post("/:requestId/bids", requireVerifiedEmail, createBidController);
+assignmentsRouter.patch("/:id/budget", requireVerifiedEmail, updateAssignmentBudgetController);
 assignmentsRouter.patch(
   "/:id",
   requireVerifiedEmail,

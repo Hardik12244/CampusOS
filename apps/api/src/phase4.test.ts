@@ -26,6 +26,7 @@ const {
   AssignmentRequestStatus,
   BidStatus,
   JobAgreementStatus,
+  NotificationType,
   disconnectDatabase,
   getPrismaClient,
 } = await import("@campus-os/database");
@@ -876,5 +877,658 @@ void describe("CampusOS Phase 4 Bidding, Provider Selection & Job Agreements", (
     assert.equal(dbAgreements[0]!.agreedPricePaise, acceptedBids[0]!.proposedPricePaise);
     assert.ok(dbRequest.selectedProviderId);
     assert.ok([provider1UserId, provider2UserId].includes(dbRequest.selectedProviderId));
+  });
+
+  void it("computes market insights, supports oldest sort, and tracks budget edits without altering existing bids", async () => {
+    const reqItem = await createOpenRequest(requesterCookie, "insights-budget", 50000);
+
+    // Non-owner cannot view insights endpoint either
+    assert.equal(
+      (
+        await apiFetch(`/api/assignment-requests/${reqItem.id}/bids/insights`, {
+          cookie: provider1Cookie,
+        })
+      ).status,
+      403,
+    );
+
+    // Empty request returns null bid stats & zero active count
+    const emptyInsightsRes = await apiFetch(
+      `/api/assignment-requests/${reqItem.id}/bids/insights`,
+      { cookie: requesterCookie },
+    );
+    assert.equal(emptyInsightsRes.status, 200);
+    const emptyInsightsJson = (await emptyInsightsRes.json()) as {
+      insights: {
+        originalBudgetPaise: number;
+        currentBudgetPaise: number;
+        lowestBidPaise: number | null;
+        highestBidPaise: number | null;
+        averageBidPaise: number | null;
+        activeBidCount: number;
+      };
+    };
+    assert.deepEqual(emptyInsightsJson.insights, {
+      originalBudgetPaise: 50000,
+      currentBudgetPaise: 50000,
+      lowestBidPaise: null,
+      highestBidPaise: null,
+      averageBidPaise: null,
+      activeBidCount: 0,
+    });
+
+    // Submit 3 bids sequentially so createdAt ordering for oldest vs newest is deterministic
+    const b1Res = await apiFetch(`/api/assignment-requests/${reqItem.id}/bids`, {
+      method: "POST",
+      cookie: provider1Cookie,
+      body: { proposedPricePaise: 45000, message: "First submitted bid for ₹450." },
+    });
+    assert.equal(b1Res.status, 201);
+    const { bid: bid1 } = (await b1Res.json()) as { bid: { id: string } };
+
+    const b2Res = await apiFetch(`/api/assignment-requests/${reqItem.id}/bids`, {
+      method: "POST",
+      cookie: provider2Cookie,
+      body: { proposedPricePaise: 30000, message: "Second submitted bid for ₹300." },
+    });
+    assert.equal(b2Res.status, 201);
+    const { bid: bid2 } = (await b2Res.json()) as { bid: { id: string } };
+
+    const b3Res = await apiFetch(`/api/assignment-requests/${reqItem.id}/bids`, {
+      method: "POST",
+      cookie: provider3Cookie,
+      body: { proposedPricePaise: 60000, message: "Third submitted bid for ₹600." },
+    });
+    assert.equal(b3Res.status, 201);
+    const { bid: bid3 } = (await b3Res.json()) as { bid: { id: string } };
+
+    // Withdraw bid3 -> insights must exclude withdrawn bid and count 2 active bids (45000 & 30000)
+    assert.equal(
+      (await apiFetch(`/api/bids/${bid3.id}/withdraw`, { method: "POST", cookie: provider3Cookie }))
+        .status,
+      200,
+    );
+
+    const oldestSortedRes = await apiFetch(
+      `/api/assignment-requests/${reqItem.id}/bids?sort=oldest`,
+      { cookie: requesterCookie },
+    );
+    assert.equal(oldestSortedRes.status, 200);
+    const oldestSortedJson = (await oldestSortedRes.json()) as {
+      bids: Array<{ id: string; proposedPricePaise: number }>;
+      insights: {
+        originalBudgetPaise: number;
+        currentBudgetPaise: number;
+        lowestBidPaise: number | null;
+        highestBidPaise: number | null;
+        averageBidPaise: number | null;
+        activeBidCount: number;
+      };
+    };
+    assert.deepEqual(
+      oldestSortedJson.bids.map((b) => b.id),
+      [bid1.id, bid2.id],
+    );
+    assert.deepEqual(oldestSortedJson.insights, {
+      originalBudgetPaise: 50000,
+      currentBudgetPaise: 50000,
+      lowestBidPaise: 30000,
+      highestBidPaise: 45000,
+      averageBidPaise: 37500,
+      activeBidCount: 2,
+    });
+
+    // Non-owner cannot edit budget
+    assert.equal(
+      (
+        await apiFetch(`/api/assignment-requests/${reqItem.id}/budget`, {
+          method: "PATCH",
+          cookie: provider1Cookie,
+          body: { budgetPaise: 40000 },
+        })
+      ).status,
+      403,
+    );
+
+    // Owner updates budget to 40000 -> originalBudgetPaise preserved, existing bids untouched, pending bidders notified
+    const editBudgetRes = await apiFetch(`/api/assignment-requests/${reqItem.id}/budget`, {
+      method: "PATCH",
+      cookie: requesterCookie,
+      body: { budgetPaise: 40000, reason: "Adjusted to align with peer bids" },
+    });
+    assert.equal(editBudgetRes.status, 200);
+    const editBudgetJson = (await editBudgetRes.json()) as {
+      request: {
+        budgetPaise: number;
+        originalBudgetPaise: number;
+        budgetHistory: Array<{
+          previousBudgetPaise: number;
+          newBudgetPaise: number;
+          reason: string | null;
+        }>;
+      };
+    };
+    assert.equal(editBudgetJson.request.budgetPaise, 40000);
+    assert.equal(editBudgetJson.request.originalBudgetPaise, 50000);
+    assert.equal(editBudgetJson.request.budgetHistory.length, 1);
+    assert.equal(editBudgetJson.request.budgetHistory[0]!.previousBudgetPaise, 50000);
+    assert.equal(editBudgetJson.request.budgetHistory[0]!.newBudgetPaise, 40000);
+    assert.equal(
+      editBudgetJson.request.budgetHistory[0]!.reason,
+      "Adjusted to align with peer bids",
+    );
+
+    // Reject bid2 -> excluded from active insights, leaving only bid1 (45000)
+    assert.equal(
+      (await apiFetch(`/api/bids/${bid2.id}/reject`, { method: "POST", cookie: requesterCookie }))
+        .status,
+      200,
+    );
+
+    const afterRejectInsightsRes = await apiFetch(
+      `/api/assignment-requests/${reqItem.id}/bids/insights`,
+      { cookie: requesterCookie },
+    );
+    assert.equal(afterRejectInsightsRes.status, 200);
+    const afterRejectInsightsJson = (await afterRejectInsightsRes.json()) as {
+      insights: {
+        originalBudgetPaise: number;
+        currentBudgetPaise: number;
+        lowestBidPaise: number | null;
+        highestBidPaise: number | null;
+        averageBidPaise: number | null;
+        activeBidCount: number;
+      };
+    };
+    assert.deepEqual(afterRejectInsightsJson.insights, {
+      originalBudgetPaise: 50000,
+      currentBudgetPaise: 40000,
+      lowestBidPaise: 45000,
+      highestBidPaise: 45000,
+      averageBidPaise: 45000,
+      activeBidCount: 1,
+    });
+
+    // Verify BUDGET_UPDATED & BID_REJECTED notifications and unmodified bid prices
+    const prisma = getPrismaClient();
+    const [p1Bids, p1Notifs, p2Notifs] = await Promise.all([
+      prisma.bid.findUniqueOrThrow({ where: { id: bid1.id } }),
+      prisma.notification.findMany({
+        where: {
+          userId: provider1UserId,
+          entityId: reqItem.id,
+          type: NotificationType.BUDGET_UPDATED,
+        },
+      }),
+      prisma.notification.findMany({
+        where: { userId: provider2UserId, entityId: bid2.id, type: NotificationType.BID_REJECTED },
+      }),
+    ]);
+    assert.equal(p1Bids.proposedPricePaise, 45000);
+    assert.equal(p1Notifs.length, 1);
+    assert.equal(p2Notifs.length, 1);
+
+    // Accept bid1 -> subsequent budget edit is blocked with 409
+    assert.equal(
+      (await apiFetch(`/api/bids/${bid1.id}/accept`, { method: "POST", cookie: requesterCookie }))
+        .status,
+      200,
+    );
+    assert.equal(
+      (
+        await apiFetch(`/api/assignment-requests/${reqItem.id}/budget`, {
+          method: "PATCH",
+          cookie: requesterCookie,
+          body: { budgetPaise: 35000 },
+        })
+      ).status,
+      409,
+    );
+  });
+
+  void it("notifies losing pending bidders with BID_REJECTED when another proposal is accepted", async () => {
+    const reqItem = await createOpenRequest(requesterCookie, "accept-notifs", 48000);
+
+    const b1Res = await apiFetch(`/api/assignment-requests/${reqItem.id}/bids`, {
+      method: "POST",
+      cookie: provider1Cookie,
+      body: { proposedPricePaise: 42000, message: "Bid 1 ready to deliver on schedule." },
+    });
+    const b2Res = await apiFetch(`/api/assignment-requests/${reqItem.id}/bids`, {
+      method: "POST",
+      cookie: provider2Cookie,
+      body: { proposedPricePaise: 46000, message: "Bid 2 competing offer for the task." },
+    });
+    assert.equal(b1Res.status, 201);
+    assert.equal(b2Res.status, 201);
+    const { bid: bid1 } = (await b1Res.json()) as { bid: { id: string } };
+    const { bid: bid2 } = (await b2Res.json()) as { bid: { id: string } };
+
+    // Accept bid1 -> provider1 gets BID_ACCEPTED, provider2 gets BID_REJECTED, requester received BID_RECEIVED
+    const acceptRes = await apiFetch(`/api/bids/${bid1.id}/accept`, {
+      method: "POST",
+      cookie: requesterCookie,
+    });
+    assert.equal(acceptRes.status, 200);
+    const { agreement } = (await acceptRes.json()) as { agreement: { id: string } };
+
+    const prisma = getPrismaClient();
+    const [reqNotifs, winnerNotifs, loserNotifs] = await Promise.all([
+      prisma.notification.findMany({
+        where: { entityId: reqItem.id, type: NotificationType.BID_RECEIVED },
+      }),
+      prisma.notification.findMany({
+        where: {
+          userId: provider1UserId,
+          entityId: agreement.id,
+          type: NotificationType.BID_ACCEPTED,
+        },
+      }),
+      prisma.notification.findMany({
+        where: { userId: provider2UserId, entityId: bid2.id, type: NotificationType.BID_REJECTED },
+      }),
+    ]);
+
+    assert.equal(reqNotifs.length, 2);
+    assert.equal(winnerNotifs.length, 1);
+    assert.equal(loserNotifs.length, 1);
+  });
+
+  void it("exposes requesterId, My Requests bid insights, and strict creator vs bidder visibility (Account A / B / C flow)", async () => {
+    const meRes = await apiFetch("/api/auth/me", { cookie: requesterCookie });
+    assert.equal(meRes.status, 200);
+    const { user: accountAUser } = (await meRes.json()) as { user: { id: string } };
+    const requesterUserId = accountAUser.id;
+
+    // Account A creates assignment with ₹120 (12000 paise) budget
+    const reqItem = await createOpenRequest(requesterCookie, "creator-visibility", 12000);
+
+    // Account B opens Account A's assignment -> isOwner false, submits ₹110 bid
+    const bViewRes = await apiFetch(`/api/assignment-requests/${reqItem.id}`, {
+      cookie: provider1Cookie,
+    });
+    assert.equal(bViewRes.status, 200);
+    const bViewJson = (await bViewRes.json()) as {
+      request: { isOwner: boolean; requesterId: string; myBid: unknown };
+    };
+    assert.equal(bViewJson.request.isOwner, false);
+    assert.equal(bViewJson.request.requesterId, requesterUserId);
+    assert.equal(bViewJson.request.myBid, null);
+
+    const bBidRes = await apiFetch(`/api/assignment-requests/${reqItem.id}/bids`, {
+      method: "POST",
+      cookie: provider1Cookie,
+      body: { proposedPricePaise: 11000, message: "Account B bid for ₹110." },
+    });
+    assert.equal(bBidRes.status, 201);
+
+    // Account C opens same assignment -> cannot see Account B's bid, submits ₹100 bid
+    const cViewRes = await apiFetch(`/api/assignment-requests/${reqItem.id}`, {
+      cookie: provider2Cookie,
+    });
+    assert.equal(cViewRes.status, 200);
+    const cViewJson = (await cViewRes.json()) as {
+      request: { isOwner: boolean; myBid: unknown };
+    };
+    assert.equal(cViewJson.request.isOwner, false);
+    assert.equal(cViewJson.request.myBid, null);
+    assert.equal(
+      (await apiFetch(`/api/assignment-requests/${reqItem.id}/bids`, { cookie: provider2Cookie }))
+        .status,
+      403,
+    );
+
+    const cBidRes = await apiFetch(`/api/assignment-requests/${reqItem.id}/bids`, {
+      method: "POST",
+      cookie: provider2Cookie,
+      body: { proposedPricePaise: 10000, message: "Account C bid for ₹100." },
+    });
+    assert.equal(cBidRes.status, 201);
+
+    // Account A opens My Requests -> sees Received Bids = 2, Pending Decisions = 2, unread notifications, and insights
+    const myReqsRes = await apiFetch("/api/assignment-requests/me", { cookie: requesterCookie });
+    assert.equal(myReqsRes.status, 200);
+    const myReqsJson = (await myReqsRes.json()) as {
+      requests: Array<{
+        id: string;
+        requesterId: string;
+        isOwner: boolean;
+        proposalCount: number;
+        pendingProposalCount: number;
+        unreadBidNotificationCount: number;
+        bidInsights: {
+          originalBudgetPaise: number;
+          currentBudgetPaise: number;
+          lowestBidPaise: number | null;
+          highestBidPaise: number | null;
+          averageBidPaise: number | null;
+          activeBidCount: number;
+        };
+      }>;
+    };
+    const ownedItem = myReqsJson.requests.find((r) => r.id === reqItem.id);
+    assert.ok(ownedItem);
+    assert.equal(ownedItem.requesterId, requesterUserId);
+    assert.equal(ownedItem.isOwner, true);
+    assert.equal(ownedItem.proposalCount, 2);
+    assert.equal(ownedItem.pendingProposalCount, 2);
+    assert.equal(ownedItem.unreadBidNotificationCount, 2);
+    assert.deepEqual(ownedItem.bidInsights, {
+      originalBudgetPaise: 12000,
+      currentBudgetPaise: 12000,
+      lowestBidPaise: 10000,
+      highestBidPaise: 11000,
+      averageBidPaise: 10500,
+      activeBidCount: 2,
+    });
+
+    // Account A opens detail & Received Bids -> sees both ₹100 and ₹110 bids and ₹105 avg
+    const aDetailRes = await apiFetch(`/api/assignment-requests/${reqItem.id}`, {
+      cookie: requesterCookie,
+    });
+    assert.equal(aDetailRes.status, 200);
+    const aDetailJson = (await aDetailRes.json()) as {
+      request: { isOwner: boolean; requesterId: string };
+    };
+    assert.equal(aDetailJson.request.isOwner, true);
+    assert.equal(aDetailJson.request.requesterId, requesterUserId);
+
+    const aBidsRes = await apiFetch(`/api/assignment-requests/${reqItem.id}/bids?sort=price_asc`, {
+      cookie: requesterCookie,
+    });
+    assert.equal(aBidsRes.status, 200);
+    const aBidsJson = (await aBidsRes.json()) as {
+      bids: Array<{ id: string; proposedPricePaise: number; providerId: string }>;
+      insights: {
+        originalBudgetPaise: number;
+        lowestBidPaise: number | null;
+        highestBidPaise: number | null;
+        averageBidPaise: number | null;
+        activeBidCount: number;
+      };
+    };
+    assert.equal(aBidsJson.bids.length, 2);
+    assert.deepEqual(
+      aBidsJson.bids.map((b) => b.proposedPricePaise),
+      [10000, 11000],
+    );
+    assert.equal(aBidsJson.insights.lowestBidPaise, 10000);
+    assert.equal(aBidsJson.insights.highestBidPaise, 11000);
+    assert.equal(aBidsJson.insights.averageBidPaise, 10500);
+    assert.equal(aBidsJson.insights.activeBidCount, 2);
+
+    // Account B cannot see Account C's bid via request detail, /bids, /insights, or public profile
+    const bAfterRes = await apiFetch(`/api/assignment-requests/${reqItem.id}`, {
+      cookie: provider1Cookie,
+    });
+    assert.equal(bAfterRes.status, 200);
+    const bAfterJson = (await bAfterRes.json()) as {
+      request: { isOwner: boolean; myBid: { proposedPricePaise: number } | null };
+    };
+    assert.equal(bAfterJson.request.isOwner, false);
+    assert.equal(bAfterJson.request.myBid?.proposedPricePaise, 11000);
+    assert.equal(
+      (await apiFetch(`/api/assignment-requests/${reqItem.id}/bids`, { cookie: provider1Cookie }))
+        .status,
+      403,
+    );
+    assert.equal(
+      (
+        await apiFetch(`/api/assignment-requests/${reqItem.id}/bids/insights`, {
+          cookie: provider1Cookie,
+        })
+      ).status,
+      403,
+    );
+
+    const cProfileRes = await apiFetch(`/api/profiles/p4_p2_${RUN_ID}`, {
+      cookie: provider1Cookie,
+    });
+    assert.equal(cProfileRes.status, 200);
+    const cProfileText = await cProfileRes.text();
+    assert.equal(cProfileText.includes("Account C bid"), false);
+
+    // Accept Account C's ₹100 bid -> activeBidCount drops to 0 while ACCEPTED bid remains accessible via status=ACCEPTED
+    const acceptLowestRes = await apiFetch(`/api/bids/${aBidsJson.bids[0]!.id}/accept`, {
+      method: "POST",
+      cookie: requesterCookie,
+    });
+    assert.equal(acceptLowestRes.status, 200);
+
+    const postAwardAcceptedRes = await apiFetch(
+      `/api/assignment-requests/${reqItem.id}/bids?status=ACCEPTED`,
+      { cookie: requesterCookie },
+    );
+    assert.equal(postAwardAcceptedRes.status, 200);
+    const postAwardJson = (await postAwardAcceptedRes.json()) as {
+      bids: Array<{ proposedPricePaise: number; status: string }>;
+      insights: { activeBidCount: number; lowestBidPaise: number | null };
+    };
+    assert.equal(postAwardJson.bids.length, 1);
+    assert.equal(postAwardJson.bids[0]!.status, BidStatus.ACCEPTED);
+    assert.equal(postAwardJson.insights.activeBidCount, 0);
+    assert.equal(postAwardJson.insights.lowestBidPaise, null);
+  });
+
+  void it("supports transparent anonymized bidding insights for Makers and non-bidding browsers without leaking competitor identities", async () => {
+    // Account A (Client) posts task with ₹120 (12000 paise) budget
+    const reqItem = await createOpenRequest(requesterCookie, "transparent-bidding", 12000);
+
+    // Non-bidding student (provider3) can inspect public market pricing before placing first bid
+    const beforeBidInsightsRes = await apiFetch(`/api/assignments/${reqItem.id}/bidding-insights`, {
+      cookie: provider3Cookie,
+    });
+    assert.equal(beforeBidInsightsRes.status, 200);
+    const beforeBidJson = (await beforeBidInsightsRes.json()) as {
+      stats: { activeBidCount: number; lowestBidPaise: number | null };
+      myPosition: unknown;
+      bids: unknown[];
+    };
+    assert.equal(beforeBidJson.stats.activeBidCount, 0);
+    assert.equal(beforeBidJson.stats.lowestBidPaise, null);
+    assert.equal(beforeBidJson.myPosition, null);
+    assert.equal(beforeBidJson.bids.length, 0);
+
+    // Account B (Maker) submits ₹115 (11500 paise) bid
+    const b1Res = await apiFetch(`/api/assignment-requests/${reqItem.id}/bids`, {
+      method: "POST",
+      cookie: provider1Cookie,
+      body: {
+        proposedPricePaise: 11500,
+        message: "Secret Maker B pitch with private contact context.",
+      },
+    });
+    assert.equal(b1Res.status, 201);
+    const { bid: makerBBid } = (await b1Res.json()) as { bid: { id: string } };
+
+    // Account C (Maker) submits ₹95 (9500 paise) bid
+    const b2Res = await apiFetch(`/api/assignment-requests/${reqItem.id}/bids`, {
+      method: "POST",
+      cookie: provider2Cookie,
+      body: {
+        proposedPricePaise: 9500,
+        message: "Secret Maker C pitch for competitive ₹95 completion.",
+      },
+    });
+    assert.equal(b2Res.status, 201);
+    const { bid: makerCBid } = (await b2Res.json()) as { bid: { id: string } };
+
+    // Client Account A sees complete proposals with identities and messages
+    const clientBidsRes = await apiFetch(`/api/assignment-requests/${reqItem.id}/bids`, {
+      cookie: requesterCookie,
+    });
+    assert.equal(clientBidsRes.status, 200);
+    const clientBidsJson = (await clientBidsRes.json()) as {
+      bids: Array<{ message: string; provider: { fullName: string; username: string } }>;
+    };
+    assert.equal(clientBidsJson.bids.length, 2);
+    assert.ok(clientBidsJson.bids.some((b) => b.message.includes("Secret Maker B")));
+    assert.ok(clientBidsJson.bids.some((b) => b.message.includes("Secret Maker C")));
+    assert.ok(clientBidsJson.bids.some((b) => b.provider.username === `p4_p1_${RUN_ID}`));
+    assert.ok(clientBidsJson.bids.some((b) => b.provider.username === `p4_p2_${RUN_ID}`));
+
+    // Maker Account B sees ₹115 own bid, ₹95 competing bid, lowest ₹95, avg ₹105, zero identities/messages
+    const makerBInsightsRes = await apiFetch(
+      `/api/assignments/${reqItem.id}/bidding-insights?sort=price_asc`,
+      { cookie: provider1Cookie },
+    );
+    assert.equal(makerBInsightsRes.status, 200);
+    const makerBRaw = await makerBInsightsRes.text();
+    assert.equal(makerBRaw.includes("Secret Maker"), false);
+    assert.equal(makerBRaw.includes(`p4_p2_${RUN_ID}`), false);
+    assert.equal(makerBRaw.includes(provider2UserId), false);
+    assert.equal(makerBRaw.includes("Provider Two"), false);
+
+    const makerBData = JSON.parse(makerBRaw) as {
+      stats: {
+        originalBudgetPaise: number;
+        activeBidCount: number;
+        lowestBidPaise: number;
+        highestBidPaise: number;
+        averageBidPaise: number;
+      };
+      myPosition: {
+        proposedPricePaise: number;
+        rank: number;
+        differenceFromLowestPaise: number;
+        differenceFromOriginalBudgetPaise: number;
+      } | null;
+      bids: Array<{
+        proposedPricePaise: number;
+        isOwnBid: boolean;
+        isLowestBid: boolean;
+      }>;
+    };
+    assert.equal(makerBData.stats.originalBudgetPaise, 12000);
+    assert.equal(makerBData.stats.activeBidCount, 2);
+    assert.equal(makerBData.stats.lowestBidPaise, 9500);
+    assert.equal(makerBData.stats.highestBidPaise, 11500);
+    assert.equal(makerBData.stats.averageBidPaise, 10500);
+    assert.equal(makerBData.myPosition?.proposedPricePaise, 11500);
+    assert.equal(makerBData.myPosition?.rank, 2);
+    assert.equal(makerBData.myPosition?.differenceFromLowestPaise, 2000);
+    assert.equal(makerBData.myPosition?.differenceFromOriginalBudgetPaise, -500);
+    assert.deepEqual(
+      makerBData.bids.map((b) => [b.proposedPricePaise, b.isOwnBid, b.isLowestBid]),
+      [
+        [9500, false, true],
+        [11500, true, false],
+      ],
+    );
+
+    // Maker Account C sees ₹95 own bid (rank #1), ₹115 competing bid, avg ₹105, zero identities/messages
+    const makerCInsightsRes = await apiFetch(
+      `/api/assignments/${reqItem.id}/bidding-insights?sort=price_desc`,
+      { cookie: provider2Cookie },
+    );
+    assert.equal(makerCInsightsRes.status, 200);
+    const makerCRaw = await makerCInsightsRes.text();
+    assert.equal(makerCRaw.includes("Secret Maker"), false);
+    assert.equal(makerCRaw.includes(`p4_p1_${RUN_ID}`), false);
+    assert.equal(makerCRaw.includes(provider1UserId), false);
+    assert.equal(makerCRaw.includes("Provider One"), false);
+
+    const makerCData = JSON.parse(makerCRaw) as typeof makerBData;
+    assert.equal(makerCData.stats.lowestBidPaise, 9500);
+    assert.equal(makerCData.stats.averageBidPaise, 10500);
+    assert.equal(makerCData.myPosition?.proposedPricePaise, 9500);
+    assert.equal(makerCData.myPosition?.rank, 1);
+    assert.equal(makerCData.myPosition?.differenceFromLowestPaise, 0);
+    assert.deepEqual(
+      makerCData.bids.map((b) => [b.proposedPricePaise, b.isOwnBid, b.isLowestBid]),
+      [
+        [11500, false, false],
+        [9500, true, true],
+      ],
+    );
+
+    // Editing Maker B's bid updates insights dynamically (11500 -> 9000 => avg 9250)
+    assert.equal(
+      (
+        await apiFetch(`/api/bids/${makerBBid.id}`, {
+          method: "PATCH",
+          cookie: provider1Cookie,
+          body: { proposedPricePaise: 9000 },
+        })
+      ).status,
+      200,
+    );
+    const afterEditJson = (await (
+      await apiFetch(`/api/assignments/${reqItem.id}/bidding-insights`, { cookie: provider3Cookie })
+    ).json()) as typeof makerBData;
+    assert.equal(afterEditJson.stats.lowestBidPaise, 9000);
+    assert.equal(afterEditJson.stats.highestBidPaise, 9500);
+    assert.equal(afterEditJson.stats.averageBidPaise, 9250);
+    assert.equal(afterEditJson.stats.activeBidCount, 2);
+
+    // Withdrawing Maker C's bid removes it from active stats (1 active bid left at 9000)
+    assert.equal(
+      (
+        await apiFetch(`/api/bids/${makerCBid.id}/withdraw`, {
+          method: "POST",
+          cookie: provider2Cookie,
+        })
+      ).status,
+      200,
+    );
+    const afterWithdrawJson = (await (
+      await apiFetch(`/api/assignments/${reqItem.id}/bidding-insights`, { cookie: provider3Cookie })
+    ).json()) as typeof makerBData;
+    assert.equal(afterWithdrawJson.stats.activeBidCount, 1);
+    assert.equal(afterWithdrawJson.stats.lowestBidPaise, 9000);
+    assert.equal(afterWithdrawJson.stats.averageBidPaise, 9000);
+
+    // Closed request reflects CLOSED status clearly
+    assert.equal(
+      (
+        await apiFetch(`/api/assignment-requests/${reqItem.id}`, {
+          method: "PATCH",
+          cookie: requesterCookie,
+          body: { status: AssignmentRequestStatus.CLOSED },
+        })
+      ).status,
+      200,
+    );
+    const closedJson = (await (
+      await apiFetch(`/api/assignments/${reqItem.id}/bidding-insights`, { cookie: provider3Cookie })
+    ).json()) as { requestStatus: string };
+    assert.equal(closedJson.requestStatus, AssignmentRequestStatus.CLOSED);
+
+    // Reopen and accept Maker B's bid -> AWARDED reflects anonymized acceptedBid without identities/messages
+    assert.equal(
+      (
+        await apiFetch(`/api/assignment-requests/${reqItem.id}`, {
+          method: "PATCH",
+          cookie: requesterCookie,
+          body: { status: AssignmentRequestStatus.OPEN },
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await apiFetch(`/api/bids/${makerBBid.id}/accept`, {
+          method: "POST",
+          cookie: requesterCookie,
+        })
+      ).status,
+      200,
+    );
+    const awardedRes = await apiFetch(`/api/assignments/${reqItem.id}/bidding-insights`, {
+      cookie: provider3Cookie,
+    });
+    assert.equal(awardedRes.status, 200);
+    const awardedRaw = await awardedRes.text();
+    assert.equal(awardedRaw.includes("Secret Maker"), false);
+    assert.equal(awardedRaw.includes(`p4_p1_${RUN_ID}`), false);
+    const awardedJson = JSON.parse(awardedRaw) as {
+      requestStatus: string;
+      stats: { activeBidCount: number };
+      acceptedBid: { proposedPricePaise: number; isOwnBid: boolean } | null;
+    };
+    assert.equal(awardedJson.requestStatus, AssignmentRequestStatus.AWARDED);
+    assert.equal(awardedJson.stats.activeBidCount, 0);
+    assert.equal(awardedJson.acceptedBid?.proposedPricePaise, 9000);
+    assert.equal(awardedJson.acceptedBid?.isOwnBid, false);
   });
 });
