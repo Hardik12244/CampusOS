@@ -5,6 +5,11 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/AuthProvider";
+import {
+  GoogleAuthButton,
+  OAuthDivider,
+  getGoogleOAuthErrorMessage,
+} from "@/components/GoogleAuthButton";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -22,6 +27,7 @@ function LoginFormContent() {
 
   const rawNext = searchParams.get("next");
   const initialEmail = searchParams.get("email")?.trim() ?? "";
+  const oauthError = getGoogleOAuthErrorMessage(searchParams.get("oauth_error"));
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -29,6 +35,7 @@ function LoginFormContent() {
   const [needsEmailVerifyFor, setNeedsEmailVerifyFor] = useState<string | null>(null);
 
   const safeNext = rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : null;
+  const displayedError = errorMsg ?? oauthError;
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -53,10 +60,12 @@ function LoginFormContent() {
         title: `Welcome back, ${data.profile?.fullName ?? "Student"}`,
       });
 
-      if (safeNext) {
-        router.push(safeNext);
-      } else if (!data.user.emailVerifiedAt) {
+      if (!data.user.emailVerifiedAt) {
         router.push(`/verify-email?email=${encodeURIComponent(data.user.email)}`);
+      } else if (data.memberships.length === 0) {
+        router.push(safeNext ? `/onboarding?next=${encodeURIComponent(safeNext)}` : "/onboarding");
+      } else if (safeNext) {
+        router.push(safeNext);
       } else {
         router.push("/");
       }
@@ -92,13 +101,13 @@ function LoginFormContent() {
         </div>
 
         <Card padding="lg">
-          <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4">
-            {errorMsg && (
+          <div className="space-y-4">
+            {displayedError && (
               <div
                 role="alert"
                 className="rounded-2xl border border-[#FDC7C7] bg-[#FFE7E7] px-4 py-3 text-sm font-medium text-[#7F1D1D]"
               >
-                <p>{errorMsg}</p>
+                <p>{displayedError}</p>
                 {needsEmailVerifyFor && (
                   <Link
                     href={`/verify-email?email=${encodeURIComponent(needsEmailVerifyFor)}`}
@@ -111,52 +120,58 @@ function LoginFormContent() {
               </div>
             )}
 
-            <FormField id="login-email" label="Email address">
-              <Input
-                id="login-email"
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="you@college.edu"
-                autoComplete="email"
-                required
-              />
-            </FormField>
+            <GoogleAuthButton mode="login" nextPath={safeNext} disabled={submitting} />
 
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label htmlFor="login-password" className="text-sm font-medium text-[#171717]">
-                  Password
-                </label>
-                <Link
-                  href="/forgot-password"
-                  className="text-xs font-medium text-[#57534E] underline underline-offset-4 hover:text-[#171717]"
-                >
-                  Forgot password?
-                </Link>
+            <OAuthDivider />
+
+            <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4">
+              <FormField id="login-email" label="Email address">
+                <Input
+                  id="login-email"
+                  type="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="you@college.edu"
+                  autoComplete="email"
+                  required
+                />
+              </FormField>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label htmlFor="login-password" className="text-sm font-medium text-[#171717]">
+                    Password
+                  </label>
+                  <Link
+                    href="/forgot-password"
+                    className="text-xs font-medium text-[#57534E] underline underline-offset-4 hover:text-[#171717]"
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
+                <Input
+                  id="login-password"
+                  type="password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="Enter your password"
+                  autoComplete="current-password"
+                  required
+                />
               </div>
-              <Input
-                id="login-password"
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="Enter your password"
-                autoComplete="current-password"
-                required
-              />
-            </div>
 
-            <Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              loading={submitting}
-              className="w-full mt-2"
-            >
-              Log in
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-          </form>
+              <Button
+                type="submit"
+                variant="primary"
+                size="lg"
+                loading={submitting}
+                className="w-full mt-2"
+              >
+                Log in
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </form>
+          </div>
 
           <div className="mt-6 border-t border-[#F4F3EF] pt-4 text-center text-sm text-[#57534E]">
             New to CampusOS?{" "}

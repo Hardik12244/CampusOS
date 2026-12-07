@@ -22,6 +22,16 @@ import {
   sanitizeAuthPayload,
   verifyEmailOtp,
 } from "./auth.service.js";
+import {
+  OAUTH_STATE_COOKIE_NAME,
+  authenticateWithGoogleProfile,
+  createGoogleAuthorizationFlow,
+  exchangeGoogleCodeAndVerifyIdToken,
+  normalizeOAuthMode,
+  parseAndVerifyOAuthStateCookie,
+  peekOAuthStateContext,
+  sanitizeRedirectPath,
+} from "./googleOAuth.service.js";
 
 function setSessionCookie(res: Response, sessionToken: string, expiresAt: Date): void {
   res.cookie(env.sessionCookieName, sessionToken, {
@@ -159,4 +169,140 @@ export async function changePasswordController(req: Request, res: Response): Pro
   res.status(200).json({
     message: "Password updated successfully. Other active sessions have been signed out.",
   });
+}
+
+function buildFrontendOAuthErrorRedirect(params: {
+  mode: "login" | "signup";
+  errorKey: string;
+  nextPath?: string | null;
+}): string {
+  const basePath = params.mode === "signup" ? "/signup" : "/login";
+  const url = new URL(`${env.appUrl.replace(/\/$/, "")}${basePath}`);
+  url.searchParams.set("oauth_error", params.errorKey);
+  if (params.nextPath) {
+    url.searchParams.set("next", params.nextPath);
+  }
+  return url.toString();
+}
+
+function clearOAuthStateCookie(res: Response): void {
+  res.clearCookie(OAUTH_STATE_COOKIE_NAME, {
+    httpOnly: true,
+    secure: env.nodeEnv === "production",
+    sameSite: "lax",
+    path: "/api/auth/google",
+  });
+}
+
+function mapOAuthAppErrorCode(code: string): string {
+  switch (code) {
+    case "GOOGLE_OAUTH_NOT_CONFIGURED":
+      return "not_configured";
+    case "INVALID_OAUTH_STATE":
+      return "invalid_state";
+    case "GOOGLE_EMAIL_UNVERIFIED":
+      return "email_unverified";
+    case "GOOGLE_ACCOUNT_CONFLICT":
+    case "GOOGLE_ACCOUNT_ALREADY_LINKED":
+      return "account_conflict";
+    case "ACCOUNT_INACTIVE":
+      return "account_inactive";
+    default:
+      return "failed";
+  }
+}
+
+export function googleAuthStartController(req: Request, res: Response): void {
+  const mode = normalizeOAuthMode(typeof req.query.mode === "string" ? req.query.mode : null);
+  const nextPath = sanitizeRedirectPath(typeof req.query.next === "string" ? req.query.next : null);
+
+  try {
+    const flow = createGoogleAuthorizationFlow({ mode, nextPath });
+
+    res.cookie(OAUTH_STATE_COOKIE_NAME, flow.stateCookieValue, {
+      httpOnly: true,
+      secure: env.nodeEnv === "production",
+      sameSite: "lax",
+      expires: flow.expiresAt,
+      path: "/api/auth/google",
+    });
+
+    res.redirect(302, flow.authorizationUrl);
+  } catch (error) {
+    const errorKey = error instanceof AppError ? mapOAuthAppErrorCode(error.code) : "failed";
+    res.redirect(
+      302,
+      buildFrontendOAuthErrorRedirect({
+        mode,
+        errorKey,
+        nextPath,
+      }),
+    );
+  }
+}
+
+export async function googleAuthCallbackController(req: Request, res: Response): Promise<void> {
+  const cookies = req.cookies as Record<string, unknown> | undefined;
+  const rawStateCookie = cookies?.[OAUTH_STATE_COOKIE_NAME];
+  const fallbackContext = peekOAuthStateContext(rawStateCookie);
+
+  clearOAuthStateCookie(res);
+
+  const googleError = typeof req.query.error === "string" ? req.query.error : null;
+  if (googleError) {
+    const errorKey = googleError === "access_denied" ? "cancelled" : "failed";
+    res.redirect(
+      302,
+      buildFrontendOAuthErrorRedirect({
+        mode: fallbackContext.mode,
+        errorKey,
+        nextPath: fallbackContext.nextPath,
+      }),
+    );
+    return;
+  }
+
+  try {
+    const verifiedState = parseAndVerifyOAuthStateCookie(rawStateCookie, req.query.state);
+    const code = typeof req.query.code === "string" ? req.query.code.trim() : "";
+
+    if (!code) {
+      res.redirect(
+        302,
+        buildFrontendOAuthErrorRedirect({
+          mode: verifiedState.mode,
+          errorKey: "failed",
+          nextPath: verifiedState.nextPath,
+        }),
+      );
+      return;
+    }
+
+    const googleProfile = await exchangeGoogleCodeAndVerifyIdToken({
+      code,
+      codeVerifier: verifiedState.codeVerifier,
+      expectedNonce: verifiedState.nonce,
+    });
+
+    const result = await authenticateWithGoogleProfile(
+      googleProfile,
+      extractSessionMeta(req),
+      verifiedState.nextPath,
+    );
+
+    setSessionCookie(res, result.sessionToken, result.sessionExpiresAt);
+
+    const destination = new URL(`${env.appUrl.replace(/\/$/, "")}${result.redirectPath}`);
+    res.redirect(302, destination.toString());
+  } catch (error) {
+    const errorKey = error instanceof AppError ? mapOAuthAppErrorCode(error.code) : "failed";
+    res.redirect(
+      302,
+      buildFrontendOAuthErrorRedirect({
+        mode: fallbackContext.mode,
+        errorKey,
+        nextPath: fallbackContext.nextPath,
+      }),
+    );
+  }
 }

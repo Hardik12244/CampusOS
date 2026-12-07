@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import {
   AccountStatus,
+  CollegeMembershipSource,
+  CollegeMembershipStatus,
   CollegeRole,
   CollegeVerificationStatus,
   PlatformRole,
@@ -37,6 +39,8 @@ export interface SanitizedMembership {
   id: string;
   collegeId: string;
   role: CollegeRole;
+  status: CollegeMembershipStatus;
+  source: CollegeMembershipSource;
   verificationStatus: CollegeVerificationStatus;
   verifiedAt: Date | null;
   createdAt: Date;
@@ -59,6 +63,8 @@ export interface SanitizedAuthPayload {
     emailVerifiedAt: Date | null;
     accountStatus: AccountStatus;
     platformRole: PlatformRole;
+    hasPassword: boolean;
+    googleLinked: boolean;
     createdAt: Date;
   };
   profile: {
@@ -89,6 +95,8 @@ export function sanitizeAuthPayload(input: {
       emailVerifiedAt: input.user.emailVerifiedAt,
       accountStatus: input.user.accountStatus,
       platformRole: input.user.platformRole,
+      hasPassword: input.user.hasPassword,
+      googleLinked: input.user.googleLinked,
       createdAt: input.user.createdAt,
     },
     profile: input.profile
@@ -110,6 +118,8 @@ export function sanitizeAuthPayload(input: {
       id: membership.id,
       collegeId: membership.collegeId,
       role: membership.role,
+      status: membership.status,
+      source: membership.source,
       verificationStatus: membership.verificationStatus,
       verifiedAt: membership.verifiedAt,
       createdAt: membership.createdAt,
@@ -127,7 +137,7 @@ export function sanitizeAuthPayload(input: {
   };
 }
 
-function getSessionExpiry(): Date {
+export function getSessionExpiry(): Date {
   return new Date(Date.now() + env.sessionTtlDays * 24 * 60 * 60 * 1000);
 }
 
@@ -139,7 +149,7 @@ function getPasswordResetExpiry(): Date {
   return new Date(Date.now() + env.passwordResetTtlMinutes * 60 * 1000);
 }
 
-function deriveDefaultDisplayName(email: string): string {
+export function deriveDefaultDisplayName(email: string): string {
   const localPart = email.split("@")[0] ?? "";
   const tokens = localPart
     .split(/[._-]+/)
@@ -175,7 +185,7 @@ function buildBaseUsername(email: string): string {
   return candidate.slice(0, 24);
 }
 
-async function generateUniqueUsername(email: string): Promise<string> {
+export async function generateUniqueUsername(email: string): Promise<string> {
   const prisma = getPrismaClient();
   const base = buildBaseUsername(email);
 
@@ -202,7 +212,10 @@ async function generateUniqueUsername(email: string): Promise<string> {
   return `student_${crypto.randomBytes(4).toString("hex")}`;
 }
 
-async function resolveServerControlledCollege(email: string): Promise<College | null> {
+async function resolveServerControlledCollege(email: string): Promise<{
+  college: College;
+  matchedByEmailDomain: boolean;
+} | null> {
   const prisma = getPrismaClient();
   const emailDomain = email.split("@")[1]?.toLowerCase() ?? "";
 
@@ -217,14 +230,17 @@ async function resolveServerControlledCollege(email: string): Promise<College | 
     });
 
     if (domainMatch) {
-      return domainMatch.college;
+      return { college: domainMatch.college, matchedByEmailDomain: true };
     }
   }
 
   if (env.defaultPilotCollegeSlug) {
-    return prisma.college.findFirst({
+    const pilotCollege = await prisma.college.findFirst({
       where: { slug: env.defaultPilotCollegeSlug, isActive: true },
     });
+    if (pilotCollege) {
+      return { college: pilotCollege, matchedByEmailDomain: false };
+    }
   }
 
   return null;
@@ -252,7 +268,8 @@ export async function registerStudent(input: { email: string; password: string }
     throw new AppError(409, "EMAIL_ALREADY_EXISTS", "An account with this email already exists");
   }
 
-  const assignedCollege = await resolveServerControlledCollege(normalizedEmail);
+  const resolvedCollege = await resolveServerControlledCollege(normalizedEmail);
+  const assignedCollege = resolvedCollege?.college ?? null;
   const defaultDisplayName = deriveDefaultDisplayName(normalizedEmail);
   const generatedUsername = await generateUniqueUsername(normalizedEmail);
   const passwordHash = await hashPassword(input.password);
@@ -288,7 +305,10 @@ export async function registerStudent(input: { email: string; password: string }
           userId,
           collegeId: assignedCollege.id,
           role: CollegeRole.STUDENT,
-          // Membership starts PENDING; OTP verification upgrades ONLY if CollegeEmailDomain matches.
+          status: CollegeMembershipStatus.ACTIVE,
+          source: resolvedCollege?.matchedByEmailDomain
+            ? CollegeMembershipSource.EMAIL_DOMAIN
+            : CollegeMembershipSource.SELF_DECLARED,
           verificationStatus: CollegeVerificationStatus.PENDING,
           verifiedAt: null,
         },
@@ -334,6 +354,7 @@ export async function loginStudent(
     include: {
       profile: true,
       memberships: {
+        where: { status: CollegeMembershipStatus.ACTIVE },
         include: { college: true },
         orderBy: { createdAt: "asc" },
       },
@@ -343,6 +364,15 @@ export async function loginStudent(
   if (!userRecord) {
     await verifyPassword(input.password, DUMMY_PASSWORD_HASH);
     throw new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password");
+  }
+
+  if (!userRecord.passwordHash) {
+    await verifyPassword(input.password, DUMMY_PASSWORD_HASH);
+    throw new AppError(
+      401,
+      "GOOGLE_AUTH_REQUIRED",
+      "This account uses Google sign-in. Click Continue with Google or reset your password.",
+    );
   }
 
   const passwordValid = await verifyPassword(input.password, userRecord.passwordHash);
@@ -384,6 +414,8 @@ export async function loginStudent(
         emailVerifiedAt: userRecord.emailVerifiedAt,
         accountStatus: userRecord.accountStatus,
         platformRole: userRecord.platformRole,
+        hasPassword: Boolean(userRecord.passwordHash),
+        googleLinked: Boolean(userRecord.googleSub),
         createdAt: userRecord.createdAt,
       },
       profile: userRecord.profile,
@@ -537,9 +569,11 @@ export async function verifyEmailOtp(input: { email: string; otp: string }): Pro
           where: {
             userId: user.id,
             collegeId: matchingDomain.collegeId,
+            status: CollegeMembershipStatus.ACTIVE,
             verificationStatus: CollegeVerificationStatus.PENDING,
           },
           data: {
+            source: CollegeMembershipSource.EMAIL_DOMAIN,
             verificationStatus: CollegeVerificationStatus.VERIFIED,
             verifiedAt: now,
           },
@@ -750,6 +784,14 @@ export async function changePassword(input: {
 
   if (!user || user.accountStatus !== AccountStatus.ACTIVE) {
     throw new AppError(404, "USER_NOT_FOUND", "Account not found");
+  }
+
+  if (!user.passwordHash) {
+    throw new AppError(
+      400,
+      "PASSWORD_NOT_SET",
+      "This account signs in with Google and does not have a password yet. Use Forgot Password to set one.",
+    );
   }
 
   const valid = await verifyPassword(input.currentPassword, user.passwordHash);

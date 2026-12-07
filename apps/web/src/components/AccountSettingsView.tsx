@@ -82,18 +82,22 @@ export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionD
   async function handleAddCollege() {
     if (!pickedCollege) return;
     setAddingCollege(true);
+    const hasExistingMembership = currentAuth.memberships.length > 0;
     try {
-      await apiRequest<{ membership: MembershipItem }>("/api/colleges/select", {
-        method: "POST",
-        body: { collegeId: pickedCollege.id },
-      });
+      await apiRequest<{ membership: MembershipItem }>(
+        hasExistingMembership ? "/api/colleges/change" : "/api/colleges/select",
+        {
+          method: "POST",
+          body: { collegeId: pickedCollege.id },
+        },
+      );
       await refreshAuth();
       setAddCollegeOpen(false);
       setPickedCollege(null);
       showToast({
         tone: "success",
-        title: "College added",
-        description: `${pickedCollege.name} membership is now on your account.`,
+        title: hasExistingMembership ? "College updated" : "College selected",
+        description: `${pickedCollege.name} is now your active campus on CampusOS.`,
       });
     } catch (error) {
       showToast({
@@ -187,6 +191,7 @@ export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionD
                     Unverified
                   </Badge>
                 )}
+                {currentAuth.user.googleLinked && <Badge tone="sky">Google linked</Badge>}
               </div>
               <p className="text-sm font-medium text-[#171717]">{currentAuth.user.email}</p>
               <p className="text-xs text-[#78716C]">
@@ -221,88 +226,123 @@ export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionD
             </div>
             <Button variant="secondary" size="sm" onClick={() => setAddCollegeOpen(true)}>
               <PlusCircle className="h-4 w-4" />
-              Select / add college
+              {currentAuth.memberships.length > 0 ? "Change college" : "Select college"}
             </Button>
           </div>
 
           <div className="mt-5 space-y-3">
-            {currentAuth.memberships.map((membership) => (
-              <div
-                key={membership.id}
-                className="flex flex-col gap-3 rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-4 sm:flex-row sm:items-center sm:justify-between"
-              >
+            {currentAuth.memberships.length === 0 ? (
+              <div className="flex flex-col gap-3 rounded-2xl border border-dashed border-[#D6D3CD] bg-[#FAFAF8] p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-semibold text-[#171717]">
-                      {membership.college.name}
-                    </p>
-                    {membership.college.shortName && (
-                      <Badge tone="neutral">{membership.college.shortName}</Badge>
-                    )}
-                  </div>
-                  <p className="mt-1 text-xs text-[#57534E]">
-                    Role: {membership.role.replace("_", " ")}
+                  <p className="text-sm font-semibold text-[#171717]">No college selected yet</p>
+                  <p className="mt-0.5 text-xs text-[#57534E]">
+                    Select your campus so you can browse and post requests inside your college.
                   </p>
                 </div>
-
-                <Badge tone="lime">Active</Badge>
+                <Button variant="lime" size="sm" onClick={() => setAddCollegeOpen(true)}>
+                  Select college
+                </Button>
               </div>
-            ))}
+            ) : (
+              currentAuth.memberships.map((membership) => (
+                <div
+                  key={membership.id}
+                  className="flex flex-col gap-3 rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-[#171717]">
+                        {membership.college.name}
+                      </p>
+                      {membership.college.shortName && (
+                        <Badge tone="neutral">{membership.college.shortName}</Badge>
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs text-[#57534E]">
+                      Role: {membership.role === "COLLEGE_ADMIN" ? "College Admin" : "Student"} ·{" "}
+                      {membership.source === "EMAIL_DOMAIN"
+                        ? "Matched via college email domain"
+                        : "Self-selected campus"}
+                    </p>
+                  </div>
+
+                  <Badge tone="lime">Active</Badge>
+                </div>
+              ))
+            )}
           </div>
         </Card>
 
         {/* Password Change */}
         <Card padding="lg">
-          <form onSubmit={(event) => void handleChangePassword(event)} className="space-y-4">
-            <div className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-[#57534E]" />
-              <h2 className="text-lg font-semibold text-[#171717]">Change password</h2>
-            </div>
-
-            {passwordError && (
-              <div
-                role="alert"
-                className="rounded-2xl border border-[#FDC7C7] bg-[#FFE7E7] px-4 py-3 text-sm font-medium text-[#7F1D1D]"
-              >
-                {passwordError}
+          {currentAuth.user.hasPassword === false ? (
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <div className="flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-[#57534E]" />
+                  <h2 className="text-lg font-semibold text-[#171717]">Password</h2>
+                </div>
+                <p className="mt-1 text-sm text-[#57534E]">
+                  Your account currently signs in using Google. You can set a password anytime via
+                  password recovery if you also want email/password login.
+                </p>
               </div>
-            )}
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <FormField id="account-current-password" label="Current password">
-                <Input
-                  id="account-current-password"
-                  type="password"
-                  value={currentPassword}
-                  onChange={(event) => setCurrentPassword(event.target.value)}
-                  autoComplete="current-password"
-                  required
-                />
-              </FormField>
-
-              <FormField
-                id="account-new-password"
-                label="New password"
-                helperText="At least 8 characters with a letter and a number."
-              >
-                <Input
-                  id="account-new-password"
-                  type="password"
-                  value={newPassword}
-                  onChange={(event) => setNewPassword(event.target.value)}
-                  autoComplete="new-password"
-                  minLength={8}
-                  required
-                />
-              </FormField>
-            </div>
-
-            <div className="flex justify-end">
-              <Button type="submit" variant="primary" loading={changingPassword}>
-                Update password
+              <Button variant="secondary" size="sm" onClick={() => router.push("/forgot-password")}>
+                Set password
               </Button>
             </div>
-          </form>
+          ) : (
+            <form onSubmit={(event) => void handleChangePassword(event)} className="space-y-4">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-[#57534E]" />
+                <h2 className="text-lg font-semibold text-[#171717]">Change password</h2>
+              </div>
+
+              {passwordError && (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-[#FDC7C7] bg-[#FFE7E7] px-4 py-3 text-sm font-medium text-[#7F1D1D]"
+                >
+                  {passwordError}
+                </div>
+              )}
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <FormField id="account-current-password" label="Current password">
+                  <Input
+                    id="account-current-password"
+                    type="password"
+                    value={currentPassword}
+                    onChange={(event) => setCurrentPassword(event.target.value)}
+                    autoComplete="current-password"
+                    required
+                  />
+                </FormField>
+
+                <FormField
+                  id="account-new-password"
+                  label="New password"
+                  helperText="At least 8 characters with a letter and a number."
+                >
+                  <Input
+                    id="account-new-password"
+                    type="password"
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                    autoComplete="new-password"
+                    minLength={8}
+                    required
+                  />
+                </FormField>
+              </div>
+
+              <div className="flex justify-end">
+                <Button type="submit" variant="primary" loading={changingPassword}>
+                  Update password
+                </Button>
+              </div>
+            </form>
+          )}
         </Card>
 
         {/* Sessions / Logout all */}
@@ -329,8 +369,8 @@ export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionD
       <Dialog
         open={addCollegeOpen}
         onClose={() => setAddCollegeOpen(false)}
-        title="Select a college"
-        description="Choose a college campus to associate with your account."
+        title={currentAuth.memberships.length > 0 ? "Change your college" : "Select a college"}
+        description="Choose your college campus. Your membership becomes active immediately."
       >
         <div className="space-y-4">
           <CollegeSelector

@@ -35,6 +35,10 @@ const originsSchema = z
   .pipe(z.array(z.url()).min(1, "WEB_URL must contain at least one valid URL"));
 
 const optionalString = z.string().trim().optional();
+const optionalUrl = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  z.url().optional(),
+);
 
 const envSchema = z
   .object({
@@ -54,6 +58,11 @@ const envSchema = z
     OTP_MAX_ATTEMPTS: z.coerce.number().int().min(3).max(10).default(5),
     PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(5).max(180).default(30),
     DEFAULT_PILOT_COLLEGE_SLUG: z.string().trim().toLowerCase().default("bpit"),
+
+    GOOGLE_CLIENT_ID: optionalString,
+    GOOGLE_CLIENT_SECRET: optionalString,
+    GOOGLE_CALLBACK_URL: optionalUrl,
+    OAUTH_STATE_SECRET: optionalString,
 
     EMAIL_PROVIDER: z.enum(["development", "resend"]).default("development"),
     EMAIL_FROM: z.string().min(1).default("CampusOS <onboarding@campusos.local>"),
@@ -121,6 +130,17 @@ const envSchema = z
     }
 
     if (
+      (data.GOOGLE_CLIENT_ID && !data.GOOGLE_CLIENT_SECRET) ||
+      (!data.GOOGLE_CLIENT_ID && data.GOOGLE_CLIENT_SECRET)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: [data.GOOGLE_CLIENT_ID ? "GOOGLE_CLIENT_SECRET" : "GOOGLE_CLIENT_ID"],
+        message: "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must both be provided together",
+      });
+    }
+
+    if (
       data.NODE_ENV === "production" &&
       data.STORAGE_PROVIDER === "local" &&
       !data.ALLOW_LOCAL_STORAGE_IN_PROD
@@ -161,6 +181,15 @@ export const env = {
   otpMaxAttempts: parsed.data.OTP_MAX_ATTEMPTS,
   passwordResetTtlMinutes: parsed.data.PASSWORD_RESET_TTL_MINUTES,
   defaultPilotCollegeSlug: parsed.data.DEFAULT_PILOT_COLLEGE_SLUG,
+  google: {
+    clientId: parsed.data.GOOGLE_CLIENT_ID || undefined,
+    clientSecret: parsed.data.GOOGLE_CLIENT_SECRET || undefined,
+    callbackUrl:
+      parsed.data.GOOGLE_CALLBACK_URL ??
+      `${parsed.data.API_PUBLIC_URL.replace(/\/$/, "")}/api/auth/google/callback`,
+    stateSecret: parsed.data.OAUTH_STATE_SECRET || undefined,
+    enabled: Boolean(parsed.data.GOOGLE_CLIENT_ID && parsed.data.GOOGLE_CLIENT_SECRET),
+  },
   emailProvider: parsed.data.EMAIL_PROVIDER,
   emailFrom: parsed.data.EMAIL_FROM,
   resendApiKey: parsed.data.RESEND_API_KEY,

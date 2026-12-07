@@ -29,6 +29,23 @@ enum CollegeVerificationStatus {
   REJECTED
 }
 
+enum CollegeMembershipStatus {
+  ACTIVE
+  REMOVED
+}
+
+enum CollegeMembershipSource {
+  SELF_DECLARED
+  EMAIL_DOMAIN
+  ADMIN_ASSIGNED
+}
+
+enum CollegeMembershipReportStatus {
+  OPEN
+  REVIEWED
+  DISMISSED
+}
+
 enum AssignmentCategory {
   HANDWRITTEN_ASSIGNMENTS
   ASSIGNMENT_WRITING_FORMATTING
@@ -118,7 +135,9 @@ enum NotificationType {
 model User {
   id              String        @id @default(cuid())
   email           String        @unique
-  passwordHash    String
+  passwordHash    String?
+  googleSub       String?       @unique
+  googleLinkedAt  DateTime?
   emailVerifiedAt DateTime?
   accountStatus   AccountStatus @default(ACTIVE)
   platformRole    PlatformRole  @default(USER)
@@ -146,6 +165,9 @@ model User {
   conversationParticipants ConversationParticipant[]
   sentMessages            Message[]                @relation("SentMessages")
   notifications           Notification[]
+  membershipReportsFiled  CollegeMembershipReport[] @relation("FiledMembershipReports")
+  membershipReportsAgainst CollegeMembershipReport[] @relation("ReportedMembershipUsers")
+  resolvedMembershipReports CollegeMembershipReport[] @relation("ResolvedMembershipReports")
 
   @@index([accountStatus])
   @@map("users")
@@ -189,6 +211,7 @@ model College {
   updatedAt   DateTime @updatedAt
 
   memberships        CollegeMembership[]
+  membershipReports  CollegeMembershipReport[]
   emailDomains       CollegeEmailDomain[]
   assignmentRequests AssignmentRequest[]
   bids               Bid[]
@@ -208,8 +231,12 @@ model CollegeMembership {
   userId             String
   collegeId          String
   role               CollegeRole               @default(STUDENT)
+  status             CollegeMembershipStatus   @default(ACTIVE)
+  source             CollegeMembershipSource   @default(SELF_DECLARED)
   verificationStatus CollegeVerificationStatus @default(PENDING)
   verifiedAt         DateTime?
+  removedAt          DateTime?
+  removalReason      String?
   createdAt          DateTime                  @default(now())
   updatedAt          DateTime                  @updatedAt
 
@@ -217,9 +244,34 @@ model CollegeMembership {
   college College @relation(fields: [collegeId], references: [id], onDelete: Cascade)
 
   @@unique([userId, collegeId])
-  @@index([userId])
+  @@index([userId, status])
+  @@index([collegeId, status])
   @@index([collegeId, verificationStatus])
   @@map("college_memberships")
+}
+
+model CollegeMembershipReport {
+  id               String                        @id @default(cuid())
+  reporterUserId   String
+  reportedUserId   String
+  collegeId        String
+  reason           String
+  status           CollegeMembershipReportStatus @default(OPEN)
+  resolutionNote   String?
+  resolvedByUserId String?
+  resolvedAt       DateTime?
+  createdAt        DateTime                      @default(now())
+  updatedAt        DateTime                      @updatedAt
+
+  reporter     User    @relation("FiledMembershipReports", fields: [reporterUserId], references: [id], onDelete: Cascade)
+  reportedUser User    @relation("ReportedMembershipUsers", fields: [reportedUserId], references: [id], onDelete: Cascade)
+  resolvedBy   User?   @relation("ResolvedMembershipReports", fields: [resolvedByUserId], references: [id], onDelete: SetNull)
+  college      College @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+
+  @@index([collegeId, status])
+  @@index([reportedUserId, collegeId])
+  @@index([reporterUserId, reportedUserId, collegeId])
+  @@map("college_membership_reports")
 }
 
 model CollegeEmailDomain {
