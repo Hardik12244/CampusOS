@@ -72,6 +72,7 @@ export {
 } from "./generated/prisma/client.js";
 export type {
   AssignmentAttachment,
+  AssignmentBudgetHistory,
   AssignmentRequest,
   Bid,
   College,

@@ -1,9 +1,18 @@
 "use client";
 
-import { CheckCircle2, ExternalLink, GraduationCap, Inbox, RefreshCw, XCircle } from "lucide-react";
+import {
+  CheckCircle2,
+  ExternalLink,
+  GraduationCap,
+  Inbox,
+  RefreshCw,
+  TrendingDown,
+  XCircle,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { useRealtime } from "@/components/RealtimeProvider";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -19,27 +28,41 @@ import {
   apiRequest,
   type AssignmentRequestItem,
   type BidItem,
+  type BidSortOption,
+  type BidStatus,
   type BidsListResponse,
   type BidsListSummary,
+  type BidsMarketInsights,
 } from "@/lib/api";
 import { formatInrFromPaise, formatRelativeTime } from "@/lib/assignments";
 import { BidStatusBadge } from "./BidStatusBadge";
 import { LocalDateTime } from "./LocalDateTime";
 
-type BidSort = "price_asc" | "price_desc" | "newest";
+type StatusFilter = "ALL" | BidStatus;
 
 function describeBudgetDelta(proposedPaise: number, budgetPaise: number): string {
   const diff = proposedPaise - budgetPaise;
-  if (diff === 0) return "Matches expected budget";
+  if (diff === 0) return "Matches current budget";
   if (diff < 0) return `${formatInrFromPaise(Math.abs(diff))} under budget`;
   return `${formatInrFromPaise(diff)} above budget`;
 }
 
-export function ReceivedProposalsSection({ request }: { request: AssignmentRequestItem }) {
+export function ReceivedProposalsSection({
+  request,
+  currentUserId,
+}: {
+  request: AssignmentRequestItem;
+  currentUserId?: string;
+}) {
   const router = useRouter();
   const { showToast } = useToast();
+  const { joinAssignment, leaveAssignment, subscribe } = useRealtime();
 
-  const [sort, setSort] = useState<BidSort>("price_asc");
+  const isRequestCreator =
+    currentUserId && request.requesterId ? request.requesterId === currentUserId : request.isOwner;
+
+  const [sort, setSort] = useState<BidSortOption>("price_asc");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [bids, setBids] = useState<BidItem[]>([]);
   const [summary, setSummary] = useState<BidsListSummary>({
     pendingCount: 0,
@@ -48,6 +71,14 @@ export function ReceivedProposalsSection({ request }: { request: AssignmentReque
     withdrawnCount: 0,
     activeProposalCount: 0,
     totalReceivedEver: 0,
+  });
+  const [insights, setInsights] = useState<BidsMarketInsights>({
+    originalBudgetPaise: request.originalBudgetPaise ?? request.budgetPaise,
+    currentBudgetPaise: request.budgetPaise,
+    lowestBidPaise: null,
+    highestBidPaise: null,
+    averageBidPaise: null,
+    activeBidCount: 0,
   });
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -58,25 +89,55 @@ export function ReceivedProposalsSection({ request }: { request: AssignmentReque
   const [rejectingId, setRejectingId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!request.isOwner) return;
+    if (!isRequestCreator) return;
+    joinAssignment(request.id);
+    const unsubscribe = subscribe("bidding:updated", (payload) => {
+      if (payload.requestId === request.id) {
+        setReloadTick((t) => t + 1);
+      }
+    });
+    return () => {
+      unsubscribe();
+      leaveAssignment(request.id);
+    };
+  }, [isRequestCreator, request.id, joinAssignment, leaveAssignment, subscribe]);
+
+  useEffect(() => {
+    if (!isRequestCreator) return;
+    if (typeof window !== "undefined" && window.location.hash === "#received-bids") {
+      document.getElementById("received-bids")?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+  }, [isRequestCreator]);
+
+  useEffect(() => {
+    if (!isRequestCreator) return;
     const controller = new AbortController();
 
     async function loadProposals() {
       setLoading(true);
       setErrorMsg(null);
       try {
+        const params = new URLSearchParams({
+          sort,
+          status: statusFilter,
+          limit: "50",
+        });
         const data = await apiRequest<BidsListResponse>(
-          `/api/assignment-requests/${encodeURIComponent(request.id)}/bids?sort=${sort}&limit=50`,
+          `/api/assignment-requests/${encodeURIComponent(request.id)}/bids?${params.toString()}`,
           { signal: controller.signal },
         );
         setBids(data.bids);
         setSummary(data.summary);
+        setInsights(data.insights);
       } catch (error) {
         if ((error as { name?: string }).name === "AbortError") return;
         setErrorMsg(
           error instanceof ApiClientError
             ? error.message
-            : "Could not load received proposals right now.",
+            : "Could not load received bids right now.",
         );
       } finally {
         if (!controller.signal.aborted) {
@@ -87,9 +148,9 @@ export function ReceivedProposalsSection({ request }: { request: AssignmentReque
 
     void loadProposals();
     return () => controller.abort();
-  }, [request.id, request.isOwner, sort, reloadTick]);
+  }, [request.id, isRequestCreator, request.budgetPaise, sort, statusFilter, reloadTick]);
 
-  if (!request.isOwner) {
+  if (!isRequestCreator) {
     return null;
   }
 
@@ -150,47 +211,125 @@ export function ReceivedProposalsSection({ request }: { request: AssignmentReque
     }
   }
 
+  const budgetWasEdited = insights.currentBudgetPaise !== insights.originalBudgetPaise;
+  const filterTabs: Array<{ value: StatusFilter; label: string; count: number }> = [
+    { value: "ALL", label: "All", count: summary.activeProposalCount },
+    { value: "PENDING", label: "Active", count: summary.pendingCount },
+    { value: "ACCEPTED", label: "Accepted", count: summary.acceptedCount },
+    { value: "REJECTED", label: "Rejected", count: summary.rejectedCount },
+    { value: "WITHDRAWN", label: "Withdrawn", count: summary.withdrawnCount },
+  ];
+
   return (
     <>
-      <Card padding="lg" className="space-y-5">
+      <Card id="received-bids" padding="lg" className="scroll-mt-24 space-y-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="flex items-center gap-2 text-lg font-semibold text-[#171717]">
                 <Inbox className="h-4 w-4 text-[#57534E]" />
-                Received Proposals
+                Received Bids ({summary.activeProposalCount})
               </h2>
-              <Badge tone="neutral">{summary.activeProposalCount}</Badge>
               {summary.pendingCount > 0 && request.status === "OPEN" && (
                 <Badge tone="lime">{summary.pendingCount} pending decision</Badge>
               )}
             </div>
             <p className="mt-1 text-xs text-[#57534E]">
-              Compare proposed prices, messages, and student profiles before selecting one provider.
+              Compare proposed prices, student profiles, and timelines before selecting one student.
             </p>
           </div>
 
-          {bids.length > 1 && (
-            <div className="w-full sm:w-48">
+          {summary.totalReceivedEver > 0 && (
+            <div className="w-full sm:w-44">
               <Select
-                aria-label="Sort received proposals"
+                aria-label="Sort received bids"
                 value={sort}
-                onChange={(event) => setSort(event.target.value as BidSort)}
+                onChange={(event) => setSort(event.target.value as BidSortOption)}
               >
                 <option value="price_asc">Lowest price first</option>
                 <option value="price_desc">Highest price first</option>
-                <option value="newest">Newest proposals first</option>
+                <option value="newest">Newest bids first</option>
+                <option value="oldest">Oldest bids first</option>
               </Select>
             </div>
           )}
         </div>
+
+        {/* Budget & Active Market Price Insights */}
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-3">
+            <p className="text-[11px] font-medium text-[#78716C]">Original client budget</p>
+            <p className="mt-1 text-sm font-semibold text-[#171717]">
+              {formatInrFromPaise(insights.originalBudgetPaise)}
+            </p>
+            {budgetWasEdited && (
+              <p className="mt-0.5 text-[11px] font-medium text-[#2F5200]">
+                Current: {formatInrFromPaise(insights.currentBudgetPaise)}
+              </p>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-3">
+            <p className="text-[11px] font-medium text-[#78716C]">Lowest active bid</p>
+            <p className="mt-1 text-sm font-semibold text-[#171717]">
+              {insights.lowestBidPaise !== null ? formatInrFromPaise(insights.lowestBidPaise) : "—"}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-3">
+            <p className="text-[11px] font-medium text-[#78716C]">Highest active bid</p>
+            <p className="mt-1 text-sm font-semibold text-[#171717]">
+              {insights.highestBidPaise !== null
+                ? formatInrFromPaise(insights.highestBidPaise)
+                : "—"}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-3">
+            <p className="text-[11px] font-medium text-[#78716C]">Average active bid</p>
+            <p className="mt-1 text-sm font-semibold text-[#171717]">
+              {insights.averageBidPaise !== null
+                ? formatInrFromPaise(insights.averageBidPaise)
+                : "—"}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-3">
+            <p className="text-[11px] font-medium text-[#78716C]">Total active bids</p>
+            <p className="mt-1 text-sm font-semibold text-[#171717]">{insights.activeBidCount}</p>
+            {summary.withdrawnCount > 0 && (
+              <p className="mt-0.5 text-[11px] text-[#78716C]">
+                {summary.withdrawnCount} withdrawn excluded
+              </p>
+            )}
+          </div>
+        </div>
+
+        {summary.totalReceivedEver > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {filterTabs.map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => setStatusFilter(tab.value)}
+                className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                  statusFilter === tab.value
+                    ? "border-[#b4df56] bg-[#C8F36A] text-[#171717]"
+                    : "border-[#E7E5E0] bg-white text-[#57534E] hover:bg-[#F4F3EF] hover:text-[#171717]"
+                }`}
+              >
+                {tab.label} ({tab.count})
+              </button>
+            ))}
+          </div>
+        )}
 
         {loading ? (
           <div className="space-y-3">
             {Array.from({ length: 2 }).map((_, idx) => (
               <div
                 key={idx}
-                className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-4 space-y-2.5"
+                className="space-y-2.5 rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-4"
               >
                 <Skeleton className="h-5 w-44" />
                 <Skeleton className="h-4 w-full" />
@@ -214,24 +353,31 @@ export function ReceivedProposalsSection({ request }: { request: AssignmentReque
         ) : summary.totalReceivedEver === 0 ? (
           <EmptyState
             illustration={<SparkSticker className="h-10 w-10" />}
-            title="No proposals received yet"
-            description="Students at your college who discover this request can submit price offers and messages here."
+            title="No proposals yet."
+            description="Students will be able to submit bids on your request."
           />
-        ) : summary.withdrawnCount > 0 && summary.activeProposalCount === 0 ? (
+        ) : bids.length === 0 && statusFilter === "ALL" && summary.withdrawnCount > 0 ? (
           <EmptyState
             illustration={<SparkSticker className="h-10 w-10" />}
             title="All bids have been withdrawn"
             description={`${summary.withdrawnCount} submitted ${
               summary.withdrawnCount === 1 ? "proposal was" : "proposals were"
-            } withdrawn by the applicants. New students can still submit proposals while your request is open.`}
+            } withdrawn by the applicants. You can still inspect them using the Withdrawn filter above.`}
+          />
+        ) : bids.length === 0 ? (
+          <EmptyState
+            illustration={<SparkSticker className="h-10 w-10" />}
+            title="No matching bids for this filter"
+            description="Try switching the status filter above to inspect other received bids."
           />
         ) : (
           <div className="space-y-3">
             {request.status === "OPEN" &&
               summary.pendingCount === 0 &&
-              summary.rejectedCount > 0 && (
+              summary.rejectedCount > 0 &&
+              statusFilter === "ALL" && (
                 <div className="rounded-2xl border border-[#F0DC7B] bg-[#FFF6CA] px-4 py-3 text-xs font-medium text-[#5C4800]">
-                  No pending bids remain right now. All {summary.rejectedCount} submitted{" "}
+                  No active pending bids remain right now. All {summary.rejectedCount} submitted{" "}
                   {summary.rejectedCount === 1 ? "proposal has" : "proposals have"} been declined.
                 </div>
               )}
@@ -245,6 +391,10 @@ export function ReceivedProposalsSection({ request }: { request: AssignmentReque
 
               const isAccepted = bid.status === "ACCEPTED";
               const isPending = bid.status === "PENDING";
+              const isLowestActiveBid =
+                insights.lowestBidPaise !== null &&
+                isPending &&
+                bid.proposedPricePaise === insights.lowestBidPaise;
 
               return (
                 <div
@@ -252,7 +402,9 @@ export function ReceivedProposalsSection({ request }: { request: AssignmentReque
                   className={`rounded-2xl border p-4 sm:p-5 transition-colors ${
                     isAccepted
                       ? "border-[#9CD12E] bg-[#ECFAD0]/60"
-                      : "border-[#E7E5E0] bg-[#FAFAF8]"
+                      : isLowestActiveBid
+                        ? "border-[#CBE48B] bg-[#F7FBEA]"
+                        : "border-[#E7E5E0] bg-[#FAFAF8]"
                   }`}
                 >
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -268,9 +420,16 @@ export function ReceivedProposalsSection({ request }: { request: AssignmentReque
                             {bid.provider.fullName}
                           </p>
                           <BidStatusBadge status={bid.status} />
+                          {isLowestActiveBid && (
+                            <Badge tone="lime">
+                              <TrendingDown className="h-3 w-3" />
+                              Lowest active bid
+                            </Badge>
+                          )}
                         </div>
                         <p className="text-xs text-[#57534E]">
-                          @{bid.provider.username} · Submitted {formatRelativeTime(bid.createdAt)}
+                          @{bid.provider.username} · Submitted <LocalDateTime iso={bid.createdAt} />{" "}
+                          ({formatRelativeTime(bid.createdAt)})
                         </p>
                         {academicParts.length > 0 ? (
                           <p className="mt-1 flex items-center gap-1.5 text-xs text-[#44403C]">
@@ -290,7 +449,7 @@ export function ReceivedProposalsSection({ request }: { request: AssignmentReque
                         {formatInrFromPaise(bid.proposedPricePaise)}
                       </p>
                       <p className="text-xs text-[#57534E]">
-                        {describeBudgetDelta(bid.proposedPricePaise, request.budgetPaise)}
+                        {describeBudgetDelta(bid.proposedPricePaise, insights.currentBudgetPaise)}
                       </p>
                     </div>
                   </div>
@@ -338,7 +497,7 @@ export function ReceivedProposalsSection({ request }: { request: AssignmentReque
                           onClick={() => setAcceptTarget(bid)}
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          Accept & select provider
+                          Accept proposal
                         </Button>
                       </div>
                     )}
@@ -360,7 +519,7 @@ export function ReceivedProposalsSection({ request }: { request: AssignmentReque
       >
         {acceptTarget && (
           <div className="space-y-4">
-            <div className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-4 space-y-2 text-sm">
+            <div className="space-y-2 rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-4 text-sm">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#57534E]">Selected provider</span>
                 <span className="font-semibold text-[#171717]">

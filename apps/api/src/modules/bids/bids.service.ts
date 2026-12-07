@@ -12,13 +12,12 @@ import {
 import { hasCollegeAccess, type AuthContext } from "../../middleware/auth.js";
 import { AppError } from "../../middleware/errorHandler.js";
 import { getAgreementById } from "../agreements/agreements.service.js";
-import {
-  ensureJobConversationInTx,
-  postJobSystemMessage,
-} from "../messaging/messaging.service.js";
+import { ensureJobConversationInTx, postJobSystemMessage } from "../messaging/messaging.service.js";
 import { createAndDispatchNotification } from "../notifications/notifications.service.js";
+import { emitToAssignment } from "../../realtime/socket.js";
 import type {
   BidSortOption,
+  BiddingInsightsQuery,
   CreateBidInput,
   ListRequestBidsQuery,
   MyBidsQuery,
@@ -189,6 +188,8 @@ function getBidOrderBy(sort: BidSortOption): Prisma.BidOrderByWithRelationInput[
       return [{ proposedPricePaise: "asc" }, { createdAt: "asc" }];
     case "price_desc":
       return [{ proposedPricePaise: "desc" }, { createdAt: "asc" }];
+    case "oldest":
+      return [{ createdAt: "asc" }];
     case "newest":
     default:
       return [{ createdAt: "desc" }];
@@ -305,6 +306,11 @@ export async function createBidForRequest(params: {
       },
     }).catch(() => undefined);
 
+    emitToAssignment(created.request.id, "bidding:updated", {
+      requestId: created.request.id,
+      event: "bid_created",
+    });
+
     return serializeBid(created.createdBid, params.auth.user.id);
   } catch (error) {
     if (
@@ -321,6 +327,36 @@ export async function createBidForRequest(params: {
     }
     throw error;
   }
+}
+
+async function computeBidMarketInsights(
+  prisma: ReturnType<typeof getPrismaClient>,
+  request: {
+    id: string;
+    budgetPaise: number;
+    originalBudgetPaise: number | null;
+  },
+) {
+  const agg = await prisma.bid.aggregate({
+    where: {
+      assignmentRequestId: request.id,
+      status: BidStatus.PENDING,
+    },
+    _min: { proposedPricePaise: true },
+    _max: { proposedPricePaise: true },
+    _avg: { proposedPricePaise: true },
+    _count: { _all: true },
+  });
+
+  return {
+    originalBudgetPaise: request.originalBudgetPaise ?? request.budgetPaise,
+    currentBudgetPaise: request.budgetPaise,
+    lowestBidPaise: agg._min.proposedPricePaise ?? null,
+    highestBidPaise: agg._max.proposedPricePaise ?? null,
+    averageBidPaise:
+      agg._avg.proposedPricePaise !== null ? Math.round(agg._avg.proposedPricePaise) : null,
+    activeBidCount: agg._count._all,
+  };
 }
 
 export async function listBidsForRequest(params: {
@@ -341,6 +377,8 @@ export async function listBidsForRequest(params: {
       requesterId: true,
       collegeId: true,
       status: true,
+      budgetPaise: true,
+      originalBudgetPaise: true,
     },
   });
 
@@ -365,21 +403,20 @@ export async function listBidsForRequest(params: {
         : params.query.status,
   };
 
-  const [total, rows, groupedCounts] = await Promise.all([
-    prisma.bid.count({ where }),
-    prisma.bid.findMany({
-      where,
-      orderBy: getBidOrderBy(params.query.sort),
-      skip: offset,
-      take: params.query.limit,
-      select: BID_WITH_PROVIDER_SELECT,
-    }),
-    prisma.bid.groupBy({
-      by: ["status"],
-      where: { assignmentRequestId: request.id },
-      _count: { _all: true },
-    }),
-  ]);
+  const total = await prisma.bid.count({ where });
+  const rows = await prisma.bid.findMany({
+    where,
+    orderBy: getBidOrderBy(params.query.sort),
+    skip: offset,
+    take: params.query.limit,
+    select: BID_WITH_PROVIDER_SELECT,
+  });
+  const groupedCounts = await prisma.bid.groupBy({
+    by: ["status"],
+    where: { assignmentRequestId: request.id },
+    _count: { _all: true },
+  });
+  const insights = await computeBidMarketInsights(prisma, request);
 
   const counts = {
     pendingCount: 0,
@@ -402,6 +439,7 @@ export async function listBidsForRequest(params: {
       totalReceivedEver:
         counts.pendingCount + counts.acceptedCount + counts.rejectedCount + counts.withdrawnCount,
     },
+    insights,
     pagination: {
       total,
       page: params.query.page,
@@ -409,6 +447,180 @@ export async function listBidsForRequest(params: {
       totalPages: Math.max(1, Math.ceil(total / params.query.limit)),
       hasMore: offset + rows.length < total,
     },
+  };
+}
+
+export async function getRequestBidsInsights(params: { requestId: string; auth: AuthContext }) {
+  const prisma = getPrismaClient();
+
+  const request = await prisma.assignmentRequest.findFirst({
+    where: {
+      id: params.requestId,
+      deletedAt: null,
+      status: { not: AssignmentRequestStatus.DELETED },
+    },
+    select: {
+      id: true,
+      requesterId: true,
+      collegeId: true,
+      budgetPaise: true,
+      originalBudgetPaise: true,
+    },
+  });
+
+  if (!request || !hasCollegeAccess(params.auth, request.collegeId)) {
+    throw new AppError(404, "REQUEST_NOT_FOUND", "Assignment request not found");
+  }
+
+  if (request.requesterId !== params.auth.user.id) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Only the assignment request owner can view bid market insights",
+    );
+  }
+
+  const insights = await computeBidMarketInsights(prisma, request);
+  return { insights };
+}
+
+export async function getPublicBiddingInsights(params: {
+  requestId: string;
+  auth: AuthContext;
+  query: BiddingInsightsQuery;
+}) {
+  const prisma = getPrismaClient();
+
+  const request = await prisma.assignmentRequest.findFirst({
+    where: {
+      id: params.requestId,
+      deletedAt: null,
+      status: { not: AssignmentRequestStatus.DELETED },
+    },
+    select: {
+      id: true,
+      requesterId: true,
+      collegeId: true,
+      status: true,
+      budgetPaise: true,
+      originalBudgetPaise: true,
+    },
+  });
+
+  if (!request || !hasCollegeAccess(params.auth, request.collegeId)) {
+    throw new AppError(404, "REQUEST_NOT_FOUND", "Assignment request not found");
+  }
+
+  const isOwner = request.requesterId === params.auth.user.id;
+  const stats = await computeBidMarketInsights(prisma, request);
+
+  const pendingRows = await prisma.bid.findMany({
+    where: {
+      assignmentRequestId: request.id,
+      status: BidStatus.PENDING,
+    },
+    orderBy: getBidOrderBy(params.query.sort),
+    select: {
+      id: true,
+      providerId: true,
+      proposedPricePaise: true,
+      status: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+
+  const priceSortedActive = [...pendingRows].sort(
+    (a, b) =>
+      a.proposedPricePaise - b.proposedPricePaise || a.createdAt.getTime() - b.createdAt.getTime(),
+  );
+  const myActiveIndex = priceSortedActive.findIndex(
+    (row) => row.providerId === params.auth.user.id,
+  );
+  const myActiveRow = myActiveIndex >= 0 ? priceSortedActive[myActiveIndex]! : null;
+
+  const myLatestBid = isOwner
+    ? null
+    : await prisma.bid.findFirst({
+        where: {
+          assignmentRequestId: request.id,
+          providerId: params.auth.user.id,
+        },
+        orderBy: [{ createdAt: "desc" }],
+        select: {
+          id: true,
+          proposedPricePaise: true,
+          status: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+
+  let acceptedBid: {
+    id: string;
+    proposedPricePaise: number;
+    acceptedAt: Date | null;
+    createdAt: Date;
+    isOwnBid: boolean;
+  } | null = null;
+
+  if (request.status === AssignmentRequestStatus.AWARDED) {
+    const acceptedRow = await prisma.bid.findFirst({
+      where: {
+        assignmentRequestId: request.id,
+        status: BidStatus.ACCEPTED,
+      },
+      select: {
+        id: true,
+        providerId: true,
+        proposedPricePaise: true,
+        acceptedAt: true,
+        createdAt: true,
+      },
+    });
+    if (acceptedRow) {
+      acceptedBid = {
+        id: acceptedRow.id,
+        proposedPricePaise: acceptedRow.proposedPricePaise,
+        acceptedAt: acceptedRow.acceptedAt,
+        createdAt: acceptedRow.createdAt,
+        isOwnBid: acceptedRow.providerId === params.auth.user.id,
+      };
+    }
+  }
+
+  return {
+    requestId: request.id,
+    requestStatus: request.status,
+    isOwner,
+    stats,
+    acceptedBid,
+    myBid: myLatestBid,
+    myPosition: myActiveRow
+      ? {
+          bidId: myActiveRow.id,
+          proposedPricePaise: myActiveRow.proposedPricePaise,
+          rank: myActiveIndex + 1,
+          totalActiveBids: stats.activeBidCount,
+          differenceFromLowestPaise:
+            stats.lowestBidPaise !== null
+              ? myActiveRow.proposedPricePaise - stats.lowestBidPaise
+              : 0,
+          differenceFromOriginalBudgetPaise:
+            myActiveRow.proposedPricePaise - stats.originalBudgetPaise,
+          differenceFromCurrentBudgetPaise:
+            myActiveRow.proposedPricePaise - stats.currentBudgetPaise,
+        }
+      : null,
+    bids: pendingRows.map((row) => ({
+      id: row.id,
+      proposedPricePaise: row.proposedPricePaise,
+      status: row.status,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      isOwnBid: row.providerId === params.auth.user.id,
+      isLowestBid: stats.lowestBidPaise !== null && row.proposedPricePaise === stats.lowestBidPaise,
+    })),
   };
 }
 
@@ -514,6 +726,11 @@ export async function updateBid(params: {
     select: BID_WITH_PROVIDER_SELECT,
   });
 
+  emitToAssignment(existing.assignmentRequest.id, "bidding:updated", {
+    requestId: existing.assignmentRequest.id,
+    event: "bid_updated",
+  });
+
   return serializeBid(updated, params.auth.user.id);
 }
 
@@ -577,6 +794,11 @@ export async function withdrawBid(params: { bidId: string; auth: AuthContext }) 
     select: BID_WITH_PROVIDER_SELECT,
   });
 
+  emitToAssignment(existing.assignmentRequest.id, "bidding:updated", {
+    requestId: existing.assignmentRequest.id,
+    event: "bid_withdrawn",
+  });
+
   return serializeBid(refreshed, params.auth.user.id);
 }
 
@@ -589,6 +811,7 @@ export async function rejectBid(params: { bidId: string; auth: AuthContext }) {
       assignmentRequest: {
         select: {
           id: true,
+          title: true,
           requesterId: true,
           collegeId: true,
           status: true,
@@ -653,6 +876,21 @@ export async function rejectBid(params: { bidId: string; auth: AuthContext }) {
     select: BID_WITH_PROVIDER_SELECT,
   });
 
+  await createAndDispatchNotification({
+    userId: existing.providerId,
+    type: NotificationType.BID_REJECTED,
+    title: "Proposal declined",
+    body: `Your proposal for "${existing.assignmentRequest.title}" was declined by the requester.`,
+    actionUrl: `/assignments/${existing.assignmentRequest.id}`,
+    entityType: "BID",
+    entityId: existing.id,
+  }).catch(() => undefined);
+
+  emitToAssignment(existing.assignmentRequest.id, "bidding:updated", {
+    requestId: existing.assignmentRequest.id,
+    event: "bid_rejected",
+  });
+
   return serializeBid(refreshed, params.auth.user.id);
 }
 
@@ -673,263 +911,295 @@ export async function acceptBid(params: { bidId: string; auth: AuthContext }) {
   const prisma = getPrismaClient();
 
   try {
-    const { acceptedBidId, agreementId, requestId } = await prisma.$transaction(async (tx) => {
-      const initialBid = await tx.bid.findUnique({
-        where: { id: params.bidId },
-        select: { id: true, assignmentRequestId: true },
-      });
+    const { acceptedBidId, agreementId, requestId, rejectedPendingBids } =
+      await prisma.$transaction(async (tx) => {
+        const initialBid = await tx.bid.findUnique({
+          where: { id: params.bidId },
+          select: { id: true, assignmentRequestId: true },
+        });
 
-      if (!initialBid) {
-        throw new AppError(404, "BID_NOT_FOUND", "Bid not found");
-      }
+        if (!initialBid) {
+          throw new AppError(404, "BID_NOT_FOUND", "Bid not found");
+        }
 
-      const lockedRequests = await tx.$queryRaw<
-        Array<{
-          id: string;
-          status: AssignmentRequestStatus;
-          requesterId: string;
-          collegeId: string;
-          deadline: Date;
-          deletedAt: Date | null;
-        }>
-      >`
+        const lockedRequests = await tx.$queryRaw<
+          Array<{
+            id: string;
+            status: AssignmentRequestStatus;
+            requesterId: string;
+            collegeId: string;
+            deadline: Date;
+            deletedAt: Date | null;
+          }>
+        >`
         SELECT "id", "status", "requesterId", "collegeId", "deadline", "deletedAt"
         FROM "assignment_requests"
         WHERE "id" = ${initialBid.assignmentRequestId}
         FOR UPDATE
       `;
 
-      const reqRow = lockedRequests[0];
-      if (
-        !reqRow ||
-        reqRow.deletedAt !== null ||
-        reqRow.status === AssignmentRequestStatus.DELETED ||
-        !hasCollegeAccess(params.auth, reqRow.collegeId)
-      ) {
-        throw new AppError(404, "REQUEST_NOT_FOUND", "Assignment request not found");
-      }
+        const reqRow = lockedRequests[0];
+        if (
+          !reqRow ||
+          reqRow.deletedAt !== null ||
+          reqRow.status === AssignmentRequestStatus.DELETED ||
+          !hasCollegeAccess(params.auth, reqRow.collegeId)
+        ) {
+          throw new AppError(404, "REQUEST_NOT_FOUND", "Assignment request not found");
+        }
 
-      if (reqRow.requesterId !== params.auth.user.id) {
-        throw new AppError(
-          403,
-          "FORBIDDEN",
-          "Only the assignment request owner can accept a proposal",
-        );
-      }
+        if (reqRow.requesterId !== params.auth.user.id) {
+          throw new AppError(
+            403,
+            "FORBIDDEN",
+            "Only the assignment request owner can accept a proposal",
+          );
+        }
 
-      if (reqRow.status === AssignmentRequestStatus.AWARDED) {
-        throw new AppError(
-          409,
-          "REQUEST_ALREADY_AWARDED",
-          "This assignment request has already been awarded to another provider",
-        );
-      }
+        if (reqRow.status === AssignmentRequestStatus.AWARDED) {
+          throw new AppError(
+            409,
+            "REQUEST_ALREADY_AWARDED",
+            "This assignment request has already been awarded to another provider",
+          );
+        }
 
-      if (reqRow.status !== AssignmentRequestStatus.OPEN) {
-        throw new AppError(
-          409,
-          "REQUEST_NOT_OPEN",
-          "Only open assignment requests can accept bids",
-        );
-      }
+        if (reqRow.status !== AssignmentRequestStatus.OPEN) {
+          throw new AppError(
+            409,
+            "REQUEST_NOT_OPEN",
+            "Only open assignment requests can accept bids",
+          );
+        }
 
-      const lockedBids = await tx.$queryRaw<
-        Array<{
-          id: string;
-          assignmentRequestId: string;
-          providerId: string;
-          collegeId: string;
-          proposedPricePaise: number;
-          status: BidStatus;
-        }>
-      >`
+        const lockedBids = await tx.$queryRaw<
+          Array<{
+            id: string;
+            assignmentRequestId: string;
+            providerId: string;
+            collegeId: string;
+            proposedPricePaise: number;
+            status: BidStatus;
+          }>
+        >`
         SELECT "id", "assignmentRequestId", "providerId", "collegeId", "proposedPricePaise", "status"
         FROM "bids"
         WHERE "id" = ${params.bidId}
         FOR UPDATE
       `;
 
-      const bidRow = lockedBids[0];
-      if (
-        !bidRow ||
-        bidRow.assignmentRequestId !== reqRow.id ||
-        bidRow.collegeId !== reqRow.collegeId
-      ) {
-        throw new AppError(404, "BID_NOT_FOUND", "Bid does not belong to this assignment request");
-      }
+        const bidRow = lockedBids[0];
+        if (
+          !bidRow ||
+          bidRow.assignmentRequestId !== reqRow.id ||
+          bidRow.collegeId !== reqRow.collegeId
+        ) {
+          throw new AppError(
+            404,
+            "BID_NOT_FOUND",
+            "Bid does not belong to this assignment request",
+          );
+        }
 
-      if (bidRow.status === BidStatus.WITHDRAWN) {
-        throw new AppError(409, "BID_WITHDRAWN", "Withdrawn bids cannot be accepted");
-      }
+        if (bidRow.status === BidStatus.WITHDRAWN) {
+          throw new AppError(409, "BID_WITHDRAWN", "Withdrawn bids cannot be accepted");
+        }
 
-      if (bidRow.status !== BidStatus.PENDING) {
-        throw new AppError(409, "BID_NOT_PENDING", "Only pending bids can be accepted");
-      }
+        if (bidRow.status !== BidStatus.PENDING) {
+          throw new AppError(409, "BID_NOT_PENDING", "Only pending bids can be accepted");
+        }
 
-      if (bidRow.providerId === reqRow.requesterId) {
-        throw new AppError(400, "INVALID_PROVIDER", "Requester cannot be the selected provider");
-      }
+        if (bidRow.providerId === reqRow.requesterId) {
+          throw new AppError(400, "INVALID_PROVIDER", "Requester cannot be the selected provider");
+        }
 
-      const providerUser = await tx.user.findUnique({
-        where: { id: bidRow.providerId },
-        select: {
-          accountStatus: true,
-          emailVerifiedAt: true,
-          memberships: {
-            where: { collegeId: reqRow.collegeId },
-            select: { id: true },
+        const providerUser = await tx.user.findUnique({
+          where: { id: bidRow.providerId },
+          select: {
+            accountStatus: true,
+            emailVerifiedAt: true,
+            memberships: {
+              where: { collegeId: reqRow.collegeId },
+              select: { id: true },
+            },
           },
-        },
-      });
+        });
 
-      if (
-        !providerUser ||
-        providerUser.accountStatus !== AccountStatus.ACTIVE ||
-        !providerUser.emailVerifiedAt ||
-        providerUser.memberships.length === 0
-      ) {
-        throw new AppError(
-          409,
-          "PROVIDER_NOT_ELIGIBLE",
-          "The provider who submitted this bid is no longer eligible",
-        );
-      }
+        if (
+          !providerUser ||
+          providerUser.accountStatus !== AccountStatus.ACTIVE ||
+          !providerUser.emailVerifiedAt ||
+          providerUser.memberships.length === 0
+        ) {
+          throw new AppError(
+            409,
+            "PROVIDER_NOT_ELIGIBLE",
+            "The provider who submitted this bid is no longer eligible",
+          );
+        }
 
-      const now = new Date();
+        const now = new Date();
 
-      const acceptedUpdate = await tx.bid.updateMany({
-        where: {
-          id: bidRow.id,
-          assignmentRequestId: reqRow.id,
-          status: BidStatus.PENDING,
-        },
-        data: {
-          status: BidStatus.ACCEPTED,
-          acceptedAt: now,
-        },
-      });
+        const acceptedUpdate = await tx.bid.updateMany({
+          where: {
+            id: bidRow.id,
+            assignmentRequestId: reqRow.id,
+            status: BidStatus.PENDING,
+          },
+          data: {
+            status: BidStatus.ACCEPTED,
+            acceptedAt: now,
+          },
+        });
 
-      if (acceptedUpdate.count !== 1) {
-        throw new AppError(409, "BID_STATE_CONFLICT", "Bid could not be accepted concurrently");
-      }
+        if (acceptedUpdate.count !== 1) {
+          throw new AppError(409, "BID_STATE_CONFLICT", "Bid could not be accepted concurrently");
+        }
 
-      await tx.bid.updateMany({
-        where: {
-          assignmentRequestId: reqRow.id,
-          id: { not: bidRow.id },
-          status: BidStatus.PENDING,
-        },
-        data: {
-          status: BidStatus.REJECTED,
-          rejectedAt: now,
-        },
-      });
+        const rejectedPendingBids = await tx.bid.findMany({
+          where: {
+            assignmentRequestId: reqRow.id,
+            id: { not: bidRow.id },
+            status: BidStatus.PENDING,
+          },
+          select: {
+            id: true,
+            providerId: true,
+          },
+        });
 
-      const requestUpdate = await tx.assignmentRequest.updateMany({
-        where: {
-          id: reqRow.id,
-          status: AssignmentRequestStatus.OPEN,
-          deletedAt: null,
-        },
-        data: {
-          status: AssignmentRequestStatus.AWARDED,
-          selectedProviderId: bidRow.providerId,
-          awardedAt: now,
-        },
-      });
+        await tx.bid.updateMany({
+          where: {
+            assignmentRequestId: reqRow.id,
+            id: { not: bidRow.id },
+            status: BidStatus.PENDING,
+          },
+          data: {
+            status: BidStatus.REJECTED,
+            rejectedAt: now,
+          },
+        });
 
-      if (requestUpdate.count !== 1) {
-        throw new AppError(
-          409,
-          "REQUEST_ALREADY_AWARDED",
-          "This assignment request has already been awarded",
-        );
-      }
+        const requestUpdate = await tx.assignmentRequest.updateMany({
+          where: {
+            id: reqRow.id,
+            status: AssignmentRequestStatus.OPEN,
+            deletedAt: null,
+          },
+          data: {
+            status: AssignmentRequestStatus.AWARDED,
+            selectedProviderId: bidRow.providerId,
+            awardedAt: now,
+          },
+        });
 
-      const agreement = await tx.jobAgreement.create({
-        data: {
-          assignmentRequestId: reqRow.id,
-          acceptedBidId: bidRow.id,
+        if (requestUpdate.count !== 1) {
+          throw new AppError(
+            409,
+            "REQUEST_ALREADY_AWARDED",
+            "This assignment request has already been awarded",
+          );
+        }
+
+        const agreement = await tx.jobAgreement.create({
+          data: {
+            assignmentRequestId: reqRow.id,
+            acceptedBidId: bidRow.id,
+            requesterId: reqRow.requesterId,
+            providerId: bidRow.providerId,
+            collegeId: reqRow.collegeId,
+            agreedPricePaise: bidRow.proposedPricePaise,
+            agreedDeadline: reqRow.deadline,
+            status: JobAgreementStatus.ACTIVE,
+            jobStatus: JobStatus.AWARDED,
+            lastActivityAt: now,
+          },
+          select: { id: true },
+        });
+
+        await tx.jobActivity.create({
+          data: {
+            jobId: agreement.id,
+            actorId: reqRow.requesterId,
+            type: JobActivityType.JOB_AWARDED,
+            message: "Provider selected and job agreement created",
+            metadata: {
+              acceptedBidId: bidRow.id,
+              providerId: bidRow.providerId,
+              agreedPricePaise: bidRow.proposedPricePaise,
+            },
+          },
+        });
+
+        await ensureJobConversationInTx(tx, {
+          jobId: agreement.id,
+          collegeId: reqRow.collegeId,
           requesterId: reqRow.requesterId,
           providerId: bidRow.providerId,
+        });
+
+        return {
+          acceptedBidId: bidRow.id,
+          agreementId: agreement.id,
+          requestId: reqRow.id,
           collegeId: reqRow.collegeId,
-          agreedPricePaise: bidRow.proposedPricePaise,
-          agreedDeadline: reqRow.deadline,
-          status: JobAgreementStatus.ACTIVE,
-          jobStatus: JobStatus.AWARDED,
-          lastActivityAt: now,
-        },
-        select: { id: true },
+          requesterId: reqRow.requesterId,
+          providerId: bidRow.providerId,
+          rejectedPendingBids,
+        };
       });
 
-      await tx.jobActivity.create({
-        data: {
-          jobId: agreement.id,
-          actorId: reqRow.requesterId,
-          type: JobActivityType.JOB_AWARDED,
-          message: "Provider selected and job agreement created",
-          metadata: {
-            acceptedBidId: bidRow.id,
-            providerId: bidRow.providerId,
-            agreedPricePaise: bidRow.proposedPricePaise,
-          },
-        },
-      });
-
-      await ensureJobConversationInTx(tx, {
-        jobId: agreement.id,
-        collegeId: reqRow.collegeId,
-        requesterId: reqRow.requesterId,
-        providerId: bidRow.providerId,
-      });
-
-      return {
-        acceptedBidId: bidRow.id,
-        agreementId: agreement.id,
-        requestId: reqRow.id,
-        collegeId: reqRow.collegeId,
-        requesterId: reqRow.requesterId,
-        providerId: bidRow.providerId,
-      };
+    const acceptedBid = await prisma.bid.findUniqueOrThrow({
+      where: { id: acceptedBidId },
+      select: BID_WITH_PROVIDER_SELECT,
     });
+    const agreement = await getAgreementById({ agreementId, auth: params.auth });
 
-    const [acceptedBid, agreement] = await Promise.all([
-      prisma.bid.findUniqueOrThrow({
-        where: { id: acceptedBidId },
-        select: BID_WITH_PROVIDER_SELECT,
-      }),
-      getAgreementById({ agreementId, auth: params.auth }),
-    ]);
-
-    await Promise.allSettled([
-      postJobSystemMessage({
+    await postJobSystemMessage({
+      jobId: agreement.id,
+      collegeId: agreement.collegeId,
+      requesterId: agreement.requesterId,
+      providerId: agreement.providerId,
+      body: `Proposal accepted for "${agreement.assignmentRequest.title}". Use this job chat to coordinate milestones and deliverables.`,
+      metadata: {
+        event: JobActivityType.JOB_AWARDED,
         jobId: agreement.id,
-        collegeId: agreement.collegeId,
-        requesterId: agreement.requesterId,
-        providerId: agreement.providerId,
-        body: `Proposal accepted for "${agreement.assignmentRequest.title}". Use this job chat to coordinate milestones and deliverables.`,
-        metadata: {
-          event: JobActivityType.JOB_AWARDED,
-          jobId: agreement.id,
-        },
-      }),
-      createAndDispatchNotification({
-        userId: agreement.providerId,
-        type: NotificationType.BID_ACCEPTED,
-        title: "Proposal accepted!",
-        body: `Your proposal for "${agreement.assignmentRequest.title}" was accepted.`,
-        actionUrl: `/jobs/${agreement.id}`,
-        entityType: "JOB",
-        entityId: agreement.id,
-        email: {
-          subject: `Proposal accepted: "${agreement.assignmentRequest.title}"`,
-          heading: "Congratulations — your proposal was accepted",
-          body: `Your bid on "${agreement.assignmentRequest.title}" has been accepted. Open the job workspace or job chat to start working.`,
-          ctaLabel: "Open Job Workspace",
-          actionPath: `/jobs/${agreement.id}`,
-        },
-      }),
-    ]);
+      },
+    }).catch(() => undefined);
+
+    await createAndDispatchNotification({
+      userId: agreement.providerId,
+      type: NotificationType.BID_ACCEPTED,
+      title: "Proposal accepted!",
+      body: `Your proposal for "${agreement.assignmentRequest.title}" was accepted.`,
+      actionUrl: `/jobs/${agreement.id}`,
+      entityType: "JOB",
+      entityId: agreement.id,
+      email: {
+        subject: `Proposal accepted: "${agreement.assignmentRequest.title}"`,
+        heading: "Congratulations — your proposal was accepted",
+        body: `Your bid on "${agreement.assignmentRequest.title}" has been accepted. Open the job workspace or job chat to start working.`,
+        ctaLabel: "Open Job Workspace",
+        actionPath: `/jobs/${agreement.id}`,
+      },
+    }).catch(() => undefined);
+
+    for (const rejected of rejectedPendingBids) {
+      await createAndDispatchNotification({
+        userId: rejected.providerId,
+        type: NotificationType.BID_REJECTED,
+        title: "Proposal not selected",
+        body: `Another student was selected for "${agreement.assignmentRequest.title}".`,
+        actionUrl: `/assignments/${agreement.assignmentRequest.id}`,
+        entityType: "BID",
+        entityId: rejected.id,
+      }).catch(() => undefined);
+    }
+
+    emitToAssignment(requestId, "bidding:updated", {
+      requestId,
+      event: "bid_accepted",
+    });
 
     return {
       bid: serializeBid(acceptedBid, params.auth.user.id),

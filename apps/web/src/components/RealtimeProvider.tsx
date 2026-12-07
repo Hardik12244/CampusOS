@@ -32,6 +32,7 @@ export interface SocketEventPayloads {
     lastReadAt: string;
   };
   "notification:new": { notification: NotificationItem; unreadCount: number };
+  "bidding:updated": { requestId: string; event: string };
 }
 
 type SocketEventName = keyof SocketEventPayloads;
@@ -50,6 +51,8 @@ interface RealtimeContextValue {
   joinConversation: (conversationId: string) => void;
   leaveConversation: (conversationId: string) => void;
   focusConversation: (conversationId: string | null) => void;
+  joinAssignment: (requestId: string) => void;
+  leaveAssignment: (requestId: string) => void;
   subscribe: <K extends SocketEventName>(event: K, handler: EventHandler<K>) => () => void;
 }
 
@@ -69,16 +72,20 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const socketRef = useRef<Socket | null>(null);
   const listenersRef = useRef<Map<SocketEventName, Set<(payload: unknown) => void>>>(new Map());
   const joinedConversationRef = useRef<string | null>(null);
+  const joinedAssignmentRef = useRef<string | null>(null);
 
-  const emitToListeners = useCallback(<K extends SocketEventName>(event: K, payload: SocketEventPayloads[K]) => {
-    const handlers = listenersRef.current.get(event);
-    if (!handlers) {
-      return;
-    }
-    for (const handler of handlers) {
-      handler(payload);
-    }
-  }, []);
+  const emitToListeners = useCallback(
+    <K extends SocketEventName>(event: K, payload: SocketEventPayloads[K]) => {
+      const handlers = listenersRef.current.get(event);
+      if (!handlers) {
+        return;
+      }
+      for (const handler of handlers) {
+        handler(payload);
+      }
+    },
+    [],
+  );
 
   const refreshUnreadCounts = useCallback(async () => {
     if (!userId) {
@@ -141,6 +148,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       if (joinedConversationRef.current) {
         socket.emit("conversation:join", { conversationId: joinedConversationRef.current });
       }
+      if (joinedAssignmentRef.current) {
+        socket.emit("assignment:join", { requestId: joinedAssignmentRef.current });
+      }
       void refreshUnreadCounts();
     });
 
@@ -190,6 +200,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
     socket.on("conversation:read", (payload: SocketEventPayloads["conversation:read"]) => {
       emitToListeners("conversation:read", payload);
+    });
+
+    socket.on("bidding:updated", (payload: SocketEventPayloads["bidding:updated"]) => {
+      emitToListeners("bidding:updated", payload);
     });
 
     return () => {
@@ -249,6 +263,18 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     socketRef.current?.emit("conversation:focus", { conversationId });
   }, []);
 
+  const joinAssignment = useCallback((requestId: string) => {
+    joinedAssignmentRef.current = requestId;
+    socketRef.current?.emit("assignment:join", { requestId });
+  }, []);
+
+  const leaveAssignment = useCallback((requestId: string) => {
+    if (joinedAssignmentRef.current === requestId) {
+      joinedAssignmentRef.current = null;
+    }
+    socketRef.current?.emit("assignment:leave", { requestId });
+  }, []);
+
   const subscribe = useCallback(<K extends SocketEventName>(event: K, handler: EventHandler<K>) => {
     let set = listenersRef.current.get(event);
     if (!set) {
@@ -276,6 +302,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       joinConversation,
       leaveConversation,
       focusConversation,
+      joinAssignment,
+      leaveAssignment,
       subscribe,
     }),
     [
@@ -292,6 +320,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       joinConversation,
       leaveConversation,
       focusConversation,
+      joinAssignment,
+      leaveAssignment,
       subscribe,
     ],
   );

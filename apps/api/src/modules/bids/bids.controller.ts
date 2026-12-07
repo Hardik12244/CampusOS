@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { resolveActiveCollege } from "../../middleware/auth.js";
 import { AppError } from "../../middleware/errorHandler.js";
 import {
+  biddingInsightsQuerySchema,
   createBidSchema,
   listRequestBidsQuerySchema,
   myBidsQuerySchema,
@@ -11,6 +12,8 @@ import {
   acceptBid,
   createBidForRequest,
   getMySubmittedBids,
+  getPublicBiddingInsights,
+  getRequestBidsInsights,
   listBidsForRequest,
   rejectBid,
   updateBid,
@@ -49,6 +52,47 @@ export async function listRequestBidsController(req: Request, res: Response): Pr
 
   const query = listRequestBidsQuerySchema.parse(req.query);
   const result = await listBidsForRequest({
+    requestId,
+    auth: req.auth,
+    query,
+  });
+
+  res.status(200).json(result);
+}
+
+export async function getRequestBidsInsightsController(req: Request, res: Response): Promise<void> {
+  if (!req.auth) {
+    throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
+  }
+
+  const requestId = typeof req.params.requestId === "string" ? req.params.requestId : "";
+  if (!requestId) {
+    throw new AppError(400, "INVALID_REQUEST_ID", "Assignment request ID is required");
+  }
+
+  const result = await getRequestBidsInsights({
+    requestId,
+    auth: req.auth,
+  });
+
+  res.status(200).json(result);
+}
+
+export async function getPublicBiddingInsightsController(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  if (!req.auth) {
+    throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
+  }
+
+  const requestId = typeof req.params.requestId === "string" ? req.params.requestId : "";
+  if (!requestId) {
+    throw new AppError(400, "INVALID_REQUEST_ID", "Assignment request ID is required");
+  }
+
+  const query = biddingInsightsQuerySchema.parse(req.query);
+  const result = await getPublicBiddingInsights({
     requestId,
     auth: req.auth,
     query,

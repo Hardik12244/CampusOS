@@ -121,6 +121,8 @@ enum NotificationType {
   NEW_MESSAGE
   BID_RECEIVED
   BID_ACCEPTED
+  BID_REJECTED
+  BUDGET_UPDATED
   JOB_STARTED
   DELIVERABLE_SUBMITTED
   REVISION_REQUESTED
@@ -151,6 +153,7 @@ model User {
   passwordResetTokens     PasswordResetToken[]
   assignmentRequests      AssignmentRequest[]     @relation("RequestedAssignments")
   awardedRequests         AssignmentRequest[]     @relation("SelectedProviderRequests")
+  budgetChangesMade       AssignmentBudgetHistory[] @relation("BudgetChangesMade")
   bids                    Bid[]                   @relation("ProviderBids")
   requesterAgreements     JobAgreement[]           @relation("RequesterAgreements")
   providerAgreements      JobAgreement[]           @relation("ProviderAgreements")
@@ -343,6 +346,7 @@ model AssignmentRequest {
   additionalInstructions String?
   category               AssignmentCategory
   budgetPaise            Int
+  originalBudgetPaise    Int?
   isBudgetFlexible       Boolean                 @default(false)
   deadline               DateTime
   status                 AssignmentRequestStatus @default(OPEN)
@@ -359,6 +363,7 @@ model AssignmentRequest {
   college          College                @relation(fields: [collegeId], references: [id], onDelete: Cascade)
   attachments      AssignmentAttachment[]
   bids             Bid[]
+  budgetHistory    AssignmentBudgetHistory[]
   agreement        JobAgreement?
 
   @@index([collegeId, status, createdAt])
@@ -383,6 +388,23 @@ model AssignmentAttachment {
 
   @@index([requestId])
   @@map("assignment_attachments")
+}
+
+model AssignmentBudgetHistory {
+  id                  String   @id @default(cuid())
+  assignmentRequestId String
+  previousBudgetPaise Int
+  newBudgetPaise      Int
+  changedById         String
+  reason              String?
+  createdAt           DateTime @default(now())
+
+  assignmentRequest AssignmentRequest @relation(fields: [assignmentRequestId], references: [id], onDelete: Cascade)
+  changedBy         User              @relation("BudgetChangesMade", fields: [changedById], references: [id], onDelete: Cascade)
+
+  @@index([assignmentRequestId, createdAt])
+  @@index([changedById])
+  @@map("assignment_budget_history")
 }
 
 model Bid {

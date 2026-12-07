@@ -1,7 +1,7 @@
 import { BidStatus } from "@campus-os/database";
 import { z } from "zod";
 
-export const BID_SORT_OPTIONS = ["price_asc", "price_desc", "newest"] as const;
+export const BID_SORT_OPTIONS = ["price_asc", "price_desc", "newest", "oldest"] as const;
 export type BidSortOption = (typeof BID_SORT_OPTIONS)[number];
 
 export const createBidSchema = z
@@ -48,6 +48,10 @@ export const listRequestBidsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 
+export const biddingInsightsQuerySchema = z.object({
+  sort: z.enum(BID_SORT_OPTIONS).default("price_asc"),
+});
+
 export const myBidsQuerySchema = z.object({
   status: z
     .enum(["ALL", BidStatus.PENDING, BidStatus.ACCEPTED, BidStatus.REJECTED, BidStatus.WITHDRAWN])
@@ -59,4 +63,5 @@ export const myBidsQuerySchema = z.object({
 export type CreateBidInput = z.infer<typeof createBidSchema>;
 export type UpdateBidInput = z.infer<typeof updateBidSchema>;
 export type ListRequestBidsQuery = z.infer<typeof listRequestBidsQuerySchema>;
+export type BiddingInsightsQuery = z.infer<typeof biddingInsightsQuerySchema>;
 export type MyBidsQuery = z.infer<typeof myBidsQuerySchema>;

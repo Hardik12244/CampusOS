@@ -1,8 +1,17 @@
 "use client";
 
-import { Building2, Check, GraduationCap, MapPin, RefreshCw, Search } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  Building2,
+  Check,
+  ChevronRight,
+  GraduationCap,
+  MapPin,
+  RefreshCw,
+  Search,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { apiRequest, type CollegesListResponse, type CollegeSummary } from "@/lib/api";
+import { filterAvailableColleges } from "@/lib/colleges";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { Input } from "./ui/Input";
@@ -85,6 +94,13 @@ export function CollegeSelector({
       ? selectedCollege
       : (colleges.find((college) => college.id === selectedCollegeId) ?? null);
 
+  const activeSelectedId = resolvedSelected?.id ?? selectedCollegeId;
+
+  const { availableColleges, onlyMatchesSelected } = useMemo(
+    () => filterAvailableColleges(colleges, activeSelectedId),
+    [colleges, activeSelectedId],
+  );
+
   function handleSelectCollege(college: CollegeSummary) {
     setSelectedCollege(college);
     onSelect(college);
@@ -119,7 +135,8 @@ export function CollegeSelector({
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wide text-[#2F5200]">
+                <span className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-[#2F5200]">
+                  <Check className="h-3 w-3" aria-hidden="true" />
                   Selected college
                 </span>
                 {resolvedSelected.shortName && (
@@ -171,12 +188,12 @@ export function CollegeSelector({
         />
       </div>
 
-      <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+      <div className="max-h-64 space-y-2 overflow-y-auto pr-1" data-testid="college-results-list">
         {loading ? (
           <div className="space-y-2" role="status" aria-live="polite">
             <p className="text-xs font-medium text-[#57534E]">Loading colleges...</p>
-            <Skeleton className="h-20 w-full" />
-            <Skeleton className="h-20 w-full" />
+            <Skeleton className="h-18 w-full" />
+            <Skeleton className="h-18 w-full" />
           </div>
         ) : error ? (
           <div
@@ -194,78 +211,64 @@ export function CollegeSelector({
               Retry
             </Button>
           </div>
-        ) : colleges.length === 0 ? (
+        ) : onlyMatchesSelected ? (
+          <div className="rounded-2xl border border-[#C8F36A] bg-[#F7FDE8] p-4 text-center text-sm font-medium text-[#2F5200]">
+            You&apos;re already part of this campus.
+          </div>
+        ) : availableColleges.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[#D6D3CD] bg-[#FAFAF8] p-4 text-center text-sm text-[#57534E]">
             No matching colleges found.
           </div>
         ) : (
-          colleges.map((college) => {
-            const selected = college.id === selectedCollegeId;
-            return (
-              <button
-                key={college.id}
-                type="button"
-                onClick={() => handleSelectCollege(college)}
-                className={`flex w-full cursor-pointer items-start justify-between gap-3 rounded-2xl border p-3.5 text-left transition-all ${
-                  selected
-                    ? "border-[#171717] bg-[#ECFAD0] shadow-2xs"
-                    : "border-[#E7E5E0] bg-white hover:border-[#171717]/40 hover:bg-[#FAFAF8]"
-                }`}
-              >
-                <div className="flex min-w-0 items-start gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E7E5E0] bg-white text-xs font-bold text-[#171717]">
-                    {college.logoUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={college.logoUrl}
-                        alt={college.name}
-                        className="h-full w-full rounded-xl object-cover"
-                      />
-                    ) : college.shortName ? (
-                      college.shortName.slice(0, 5)
-                    ) : (
-                      <Building2 className="h-4 w-4 text-[#57534E]" />
-                    )}
+          availableColleges.map((college) => (
+            <button
+              key={college.id}
+              type="button"
+              onClick={() => handleSelectCollege(college)}
+              className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-[#E7E5E0] bg-white p-3.5 text-left transition-all hover:border-[#171717]/40 hover:bg-[#FAFAF8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8F36A]/80"
+            >
+              <div className="flex min-w-0 items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E7E5E0] bg-white text-xs font-bold text-[#171717] transition-colors group-hover:border-[#171717]/25">
+                  {college.logoUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={college.logoUrl}
+                      alt={college.name}
+                      className="h-full w-full rounded-xl object-cover"
+                    />
+                  ) : college.shortName ? (
+                    college.shortName.slice(0, 5)
+                  ) : (
+                    <Building2 className="h-4 w-4 text-[#57534E]" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold text-[#171717]">{college.name}</p>
+                    {college.shortName && <Badge tone="neutral">{college.shortName}</Badge>}
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-semibold text-[#171717]">{college.name}</p>
-                      {college.shortName && <Badge tone="neutral">{college.shortName}</Badge>}
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#57534E]">
-                      {(college.city || college.state) && (
-                        <span className="flex items-center gap-1">
-                          <MapPin className="h-3 w-3 shrink-0" />
-                          {[college.city, college.state].filter(Boolean).join(", ")}
-                        </span>
-                      )}
-                      {college.university && college.university !== college.name && (
-                        <span className="flex items-center gap-1 text-[#78716C]">
-                          <GraduationCap className="h-3 w-3 shrink-0" />
-                          {college.university}
-                        </span>
-                      )}
-                    </div>
-                    {college.description && (
-                      <p className="mt-1 line-clamp-2 text-xs text-[#78716C]">
-                        {college.description}
-                      </p>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#57534E]">
+                    {(college.city || college.state) && (
+                      <span className="flex items-center gap-1">
+                        <MapPin className="h-3 w-3 shrink-0" />
+                        {[college.city, college.state].filter(Boolean).join(", ")}
+                      </span>
+                    )}
+                    {college.university && college.university !== college.name && (
+                      <span className="flex items-center gap-1 text-[#78716C]">
+                        <GraduationCap className="h-3 w-3 shrink-0" />
+                        {college.university}
+                      </span>
                     )}
                   </div>
                 </div>
+              </div>
 
-                <div
-                  className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
-                    selected
-                      ? "border-[#171717] bg-[#171717] text-white"
-                      : "border-[#D6D3CD] bg-white"
-                  }`}
-                >
-                  {selected && <Check className="h-3.5 w-3.5" />}
-                </div>
-              </button>
-            );
-          })
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#E7E5E0] bg-[#FAFAF8] text-[#78716C] transition-colors group-hover:border-[#171717] group-hover:bg-[#C8F36A] group-hover:text-[#171717]">
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </div>
+            </button>
+          ))
         )}
       </div>
     </div>

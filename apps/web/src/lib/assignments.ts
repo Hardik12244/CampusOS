@@ -196,3 +196,17 @@ export function getJobDeliverableAccessUrl(
   const base = `${publicEnv.NEXT_PUBLIC_API_URL}/api/jobs/${encodeURIComponent(jobId)}/submissions/${encodeURIComponent(submissionId)}/attachments/${encodeURIComponent(attachmentId)}`;
   return download ? `${base}?download=1` : base;
 }
+
+export const ASSIGNMENT_DESCRIPTION_MIN_LENGTH = 20;
+export const ASSIGNMENT_DESCRIPTION_MAX_LENGTH = 4000;
+
+export function validateAssignmentDescription(description: string): string | null {
+  const length = description.trim().length;
+  if (length < ASSIGNMENT_DESCRIPTION_MIN_LENGTH) {
+    return `Description must be at least ${ASSIGNMENT_DESCRIPTION_MIN_LENGTH} characters`;
+  }
+  if (length > ASSIGNMENT_DESCRIPTION_MAX_LENGTH) {
+    return `Description must be at most ${ASSIGNMENT_DESCRIPTION_MAX_LENGTH} characters`;
+  }
+  return null;
+}

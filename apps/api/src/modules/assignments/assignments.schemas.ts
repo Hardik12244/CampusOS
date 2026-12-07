@@ -134,6 +134,23 @@ export const updateAssignmentSchema = z
   })
   .strict();
 
+export const updateAssignmentBudgetSchema = z
+  .object({
+    budgetPaise: z.coerce
+      .number()
+      .int("Budget must be an integer amount in paise")
+      .min(100, "Budget must be at least ₹1")
+      .max(100_000_000, "Budget cannot exceed ₹10,00,000"),
+    isBudgetFlexible: booleanFromInput.optional(),
+    reason: z
+      .string()
+      .trim()
+      .max(250, "Reason must be at most 250 characters")
+      .optional()
+      .transform((value) => (value === "" ? undefined : value)),
+  })
+  .strict();
+
 export const browseAssignmentsQuerySchema = z
   .object({
     q: z.string().trim().max(100).optional(),
@@ -191,5 +208,6 @@ export const myAssignmentsQuerySchema = z.object({
 
 export type CreateAssignmentInput = z.infer<typeof createAssignmentSchema>;
 export type UpdateAssignmentInput = z.infer<typeof updateAssignmentSchema>;
+export type UpdateAssignmentBudgetInput = z.infer<typeof updateAssignmentBudgetSchema>;
 export type BrowseAssignmentsQuery = z.infer<typeof browseAssignmentsQuerySchema>;
 export type MyAssignmentsQuery = z.infer<typeof myAssignmentsQuerySchema>;

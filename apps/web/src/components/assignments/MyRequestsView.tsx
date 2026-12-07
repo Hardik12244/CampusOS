@@ -3,9 +3,10 @@
 import {
   ArrowLeft,
   ArrowRight,
+  BellDot,
   CalendarClock,
   CheckCircle2,
-  MessageSquare,
+  Inbox,
   Paperclip,
   Pencil,
   Plus,
@@ -25,10 +26,10 @@ import { useToast } from "@/components/ui/Toast";
 import {
   ApiClientError,
   apiRequest,
-  type AssignmentRequestItem,
   type AssignmentRequestStatus,
-  type AssignmentsListResponse,
   type AuthSessionData,
+  type MyAssignmentRequestItem,
+  type MyAssignmentsListResponse,
 } from "@/lib/api";
 import {
   CATEGORY_MAP,
@@ -47,7 +48,7 @@ export function MyRequestsView({ initialAuth }: { initialAuth: AuthSessionData }
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [page, setPage] = useState(1);
-  const [requests, setRequests] = useState<AssignmentRequestItem[]>([]);
+  const [requests, setRequests] = useState<MyAssignmentRequestItem[]>([]);
   const [pagination, setPagination] = useState({
     total: 0,
     page: 1,
@@ -58,7 +59,7 @@ export function MyRequestsView({ initialAuth }: { initialAuth: AuthSessionData }
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
-  const [deleteTarget, setDeleteTarget] = useState<AssignmentRequestItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MyAssignmentRequestItem | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
@@ -68,7 +69,7 @@ export function MyRequestsView({ initialAuth }: { initialAuth: AuthSessionData }
       setLoading(true);
       setErrorMsg(null);
       try {
-        const data = await apiRequest<AssignmentsListResponse>(
+        const data = await apiRequest<MyAssignmentsListResponse>(
           `/api/assignment-requests/me?status=${statusFilter}&page=${page}&limit=12`,
           {
             signal: controller.signal,
@@ -135,7 +136,7 @@ export function MyRequestsView({ initialAuth }: { initialAuth: AuthSessionData }
               My Assignment Requests
             </h1>
             <p className="mt-1 text-sm text-[#57534E]">
-              Track, edit, close, or remove requests you have posted on your campus.
+              Track received bids, compare proposed prices, and manage requests you have posted.
             </p>
           </div>
 
@@ -219,13 +220,23 @@ export function MyRequestsView({ initialAuth }: { initialAuth: AuthSessionData }
           <div className="space-y-3">
             {requests.map((item) => {
               const cat = CATEGORY_MAP[item.category];
+              const hasActiveBids = item.bidInsights.activeBidCount > 0;
+              const budgetEdited = item.originalBudgetPaise !== item.budgetPaise;
+
               return (
                 <Card key={item.id} padding="md">
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0 space-y-2">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 flex-1 space-y-2.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge tone={cat.tone}>{cat.shortLabel}</Badge>
                         <StatusBadge status={item.status} />
+                        {item.unreadBidNotificationCount > 0 && (
+                          <Badge tone="lime">
+                            <BellDot className="h-3 w-3" />
+                            {item.unreadBidNotificationCount}{" "}
+                            {item.unreadBidNotificationCount === 1 ? "new bid" : "new bids"}
+                          </Badge>
+                        )}
                         <span className="text-xs text-[#78716C]">
                           Posted {formatRelativeTime(item.createdAt)}
                         </span>
@@ -238,10 +249,28 @@ export function MyRequestsView({ initialAuth }: { initialAuth: AuthSessionData }
                         {item.title}
                       </Link>
 
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-[#57534E]">
-                        <span className="font-semibold text-[#171717]">
-                          {formatInrFromPaise(item.budgetPaise)}
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#57534E]">
+                        <span>
+                          Budget:{" "}
+                          <strong className="font-semibold text-[#171717]">
+                            {formatInrFromPaise(item.budgetPaise)}
+                          </strong>
+                          {budgetEdited && (
+                            <span className="ml-1 text-[#2F5200]">
+                              (Original: {formatInrFromPaise(item.originalBudgetPaise)})
+                            </span>
+                          )}
                           {item.isBudgetFlexible ? " (Flexible)" : ""}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-medium text-[#171717]">
+                          <Inbox className="h-3.5 w-3.5 text-[#57534E]" />
+                          Received Bids: {item.proposalCount}
+                        </span>
+                        <span>
+                          Pending Decisions:{" "}
+                          <strong className="font-semibold text-[#171717]">
+                            {item.pendingProposalCount}
+                          </strong>
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <CalendarClock className="h-3.5 w-3.5" />
@@ -253,11 +282,36 @@ export function MyRequestsView({ initialAuth }: { initialAuth: AuthSessionData }
                             {item.attachmentCount} files
                           </span>
                         )}
-                        <span className="inline-flex items-center gap-1 font-medium text-[#171717]">
-                          <MessageSquare className="h-3.5 w-3.5 text-[#57534E]" />
-                          {item.proposalCount} {item.proposalCount === 1 ? "proposal" : "proposals"}
-                        </span>
                       </div>
+
+                      {hasActiveBids && (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] px-3 py-2 text-xs text-[#44403C]">
+                          <span>
+                            Lowest active:{" "}
+                            <strong className="text-[#171717]">
+                              {item.bidInsights.lowestBidPaise !== null
+                                ? formatInrFromPaise(item.bidInsights.lowestBidPaise)
+                                : "—"}
+                            </strong>
+                          </span>
+                          <span>
+                            Highest active:{" "}
+                            <strong className="text-[#171717]">
+                              {item.bidInsights.highestBidPaise !== null
+                                ? formatInrFromPaise(item.bidInsights.highestBidPaise)
+                                : "—"}
+                            </strong>
+                          </span>
+                          <span>
+                            Average active:{" "}
+                            <strong className="text-[#171717]">
+                              {item.bidInsights.averageBidPaise !== null
+                                ? formatInrFromPaise(item.bidInsights.averageBidPaise)
+                                : "—"}
+                            </strong>
+                          </span>
+                        </div>
+                      )}
 
                       {item.status === "AWARDED" && item.selectedProvider && (
                         <p className="flex items-center gap-1.5 text-xs font-medium text-[#2F5200]">
@@ -278,10 +332,11 @@ export function MyRequestsView({ initialAuth }: { initialAuth: AuthSessionData }
                         </Link>
                       )}
                       <Link
-                        href={`/assignments/${item.id}`}
-                        className="inline-flex h-9 items-center rounded-full border border-[#E7E5E0] bg-[#FAFAF8] px-3.5 text-xs font-medium text-[#171717] hover:bg-[#F4F3EF]"
+                        href={`/assignments/${item.id}#received-bids`}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#b4df56] bg-[#ECFAD0] px-3.5 text-xs font-semibold text-[#171717] transition-colors hover:bg-[#DFF5B4]"
                       >
-                        {item.status === "OPEN" ? "Review bids" : "View"}
+                        <Inbox className="h-3.5 w-3.5" />
+                        View received bids
                       </Link>
                       {item.status !== "CANCELLED" && item.status !== "AWARDED" && (
                         <Link

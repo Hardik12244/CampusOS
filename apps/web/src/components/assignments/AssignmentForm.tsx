@@ -15,7 +15,12 @@ import {
   type AssignmentCategory,
   type AssignmentRequestItem,
 } from "@/lib/api";
-import { ASSIGNMENT_CATEGORIES, toLocalDateTimeInputValue } from "@/lib/assignments";
+import {
+  ASSIGNMENT_CATEGORIES,
+  ASSIGNMENT_DESCRIPTION_MAX_LENGTH,
+  toLocalDateTimeInputValue,
+  validateAssignmentDescription,
+} from "@/lib/assignments";
 import { AttachmentUploader } from "./AttachmentUploader";
 
 interface AssignmentFormProps {
@@ -51,6 +56,7 @@ export function AssignmentForm({ mode, initialRequest }: AssignmentFormProps) {
   const [removedAttachmentIds, setRemovedAttachmentIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [descriptionError, setDescriptionError] = useState<string | null>(null);
 
   function toggleRemoveExisting(attachmentId: string) {
     setRemovedAttachmentIds((prev) =>
@@ -64,6 +70,7 @@ export function AssignmentForm({ mode, initialRequest }: AssignmentFormProps) {
     event.preventDefault();
     if (submitting) return;
     setErrorMsg(null);
+    setDescriptionError(null);
 
     const trimmedTitle = title.trim();
     if (trimmedTitle.length < 5) {
@@ -72,8 +79,9 @@ export function AssignmentForm({ mode, initialRequest }: AssignmentFormProps) {
     }
 
     const trimmedDescription = description.trim();
-    if (trimmedDescription.length < 20) {
-      setErrorMsg("Description must be at least 20 characters.");
+    const descValidationError = validateAssignmentDescription(description);
+    if (descValidationError) {
+      setDescriptionError(descValidationError);
       return;
     }
 
@@ -133,7 +141,12 @@ export function AssignmentForm({ mode, initialRequest }: AssignmentFormProps) {
       router.refresh();
     } catch (error) {
       if (error instanceof ApiClientError) {
-        setErrorMsg(error.details?.[0]?.message ?? error.message);
+        const descDetail = error.details?.find((detail) => detail.path === "description");
+        if (descDetail) {
+          setDescriptionError(descDetail.message);
+        } else {
+          setErrorMsg(error.details?.[0]?.message ?? error.message);
+        }
       } else {
         setErrorMsg("Something went wrong while saving your request. Please try again.");
       }
@@ -207,16 +220,22 @@ export function AssignmentForm({ mode, initialRequest }: AssignmentFormProps) {
         <FormField
           id="assignment-description"
           label="Detailed description"
-          helperText={`${description.trim().length}/4000 characters · Include page count, formatting guidelines, topics, or submission standards.`}
+          helperText={`${description.trim().length}/${ASSIGNMENT_DESCRIPTION_MAX_LENGTH} characters · Include page count, formatting guidelines, topics, or submission standards.`}
+          error={descriptionError ?? undefined}
         >
           <Textarea
             id="assignment-description"
             value={description}
-            onChange={(event) => setDescription(event.target.value)}
+            hasError={Boolean(descriptionError)}
+            aria-invalid={Boolean(descriptionError)}
+            onChange={(event) => {
+              setDescription(event.target.value);
+              if (descriptionError) {
+                setDescriptionError(null);
+              }
+            }}
             placeholder="Explain exactly what needs to be done, preferred handwriting/formatting style, deliverables, and any key chapters or references..."
-            required
-            minLength={20}
-            maxLength={4000}
+            maxLength={ASSIGNMENT_DESCRIPTION_MAX_LENGTH}
             className="min-h-[150px]"
           />
         </FormField>

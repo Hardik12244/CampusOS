@@ -206,6 +206,14 @@ export interface RequestAgreementSummary {
   provider: AssignmentStudentSummary;
 }
 
+export interface AssignmentBudgetHistoryItem {
+  id: string;
+  previousBudgetPaise: number;
+  newBudgetPaise: number;
+  reason: string | null;
+  createdAt: string;
+}
+
 export interface AssignmentRequestItem {
   id: string;
   title: string;
@@ -213,11 +221,14 @@ export interface AssignmentRequestItem {
   additionalInstructions: string | null;
   category: AssignmentCategory;
   budgetPaise: number;
+  originalBudgetPaise: number;
   isBudgetFlexible: boolean;
+  budgetHistory?: AssignmentBudgetHistoryItem[];
   deadline: string;
   status: AssignmentRequestStatus;
   awardedAt: string | null;
   collegeId: string;
+  requesterId: string;
   createdAt: string;
   updatedAt: string;
   isOwner: boolean;
@@ -239,6 +250,8 @@ export interface AssignmentRequestItem {
   myBid?: MyBidSummaryItem | null;
 }
 
+export type BidSortOption = "price_asc" | "price_desc" | "newest" | "oldest";
+
 export interface BidsListSummary {
   pendingCount: number;
   acceptedCount: number;
@@ -248,10 +261,61 @@ export interface BidsListSummary {
   totalReceivedEver: number;
 }
 
+export interface BidsMarketInsights {
+  originalBudgetPaise: number;
+  currentBudgetPaise: number;
+  lowestBidPaise: number | null;
+  highestBidPaise: number | null;
+  averageBidPaise: number | null;
+  activeBidCount: number;
+}
+
 export interface BidsListResponse {
   bids: BidItem[];
   summary: BidsListSummary;
+  insights: BidsMarketInsights;
   pagination: AssignmentsPagination;
+}
+
+export interface AnonymizedCompetingBidItem {
+  id: string;
+  proposedPricePaise: number;
+  status: BidStatus;
+  createdAt: string;
+  updatedAt: string;
+  isOwnBid: boolean;
+  isLowestBid: boolean;
+}
+
+export interface PublicBiddingInsightsResponse {
+  requestId: string;
+  requestStatus: AssignmentRequestStatus;
+  isOwner: boolean;
+  stats: BidsMarketInsights;
+  acceptedBid: {
+    id: string;
+    proposedPricePaise: number;
+    acceptedAt: string | null;
+    createdAt: string;
+    isOwnBid: boolean;
+  } | null;
+  myBid: {
+    id: string;
+    proposedPricePaise: number;
+    status: BidStatus;
+    createdAt: string;
+    updatedAt: string;
+  } | null;
+  myPosition: {
+    bidId: string;
+    proposedPricePaise: number;
+    rank: number;
+    totalActiveBids: number;
+    differenceFromLowestPaise: number;
+    differenceFromOriginalBudgetPaise: number;
+    differenceFromCurrentBudgetPaise: number;
+  } | null;
+  bids: AnonymizedCompetingBidItem[];
 }
 
 export interface MyBidItem extends BidItem {
@@ -340,6 +404,17 @@ export interface AssignmentsPagination {
 
 export interface AssignmentsListResponse {
   requests: AssignmentRequestItem[];
+  pagination: AssignmentsPagination;
+}
+
+export interface MyAssignmentRequestItem extends AssignmentRequestItem {
+  pendingProposalCount: number;
+  unreadBidNotificationCount: number;
+  bidInsights: BidsMarketInsights;
+}
+
+export interface MyAssignmentsListResponse {
+  requests: MyAssignmentRequestItem[];
   pagination: AssignmentsPagination;
 }
 
@@ -493,6 +568,8 @@ export type NotificationType =
   | "NEW_MESSAGE"
   | "BID_RECEIVED"
   | "BID_ACCEPTED"
+  | "BID_REJECTED"
+  | "BUDGET_UPDATED"
   | "JOB_STARTED"
   | "DELIVERABLE_SUBMITTED"
   | "REVISION_REQUESTED"
