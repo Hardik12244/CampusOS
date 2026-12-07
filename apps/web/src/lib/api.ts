@@ -3,6 +3,8 @@ import { publicEnv } from "./env";
 export type AccountStatus = "ACTIVE" | "SUSPENDED" | "DELETED";
 export type PlatformRole = "USER" | "PLATFORM_ADMIN";
 export type CollegeRole = "STUDENT" | "COLLEGE_ADMIN";
+export type CollegeMembershipStatus = "ACTIVE" | "REMOVED";
+export type CollegeMembershipSource = "SELF_DECLARED" | "EMAIL_DOMAIN" | "ADMIN_ASSIGNED";
 export type CollegeVerificationStatus = "PENDING" | "VERIFIED" | "REJECTED";
 
 export interface CollegeSummary {
@@ -35,6 +37,8 @@ export interface MembershipItem {
   id: string;
   collegeId: string;
   role: CollegeRole;
+  status?: CollegeMembershipStatus;
+  source?: CollegeMembershipSource;
   verificationStatus: CollegeVerificationStatus;
   verifiedAt: string | null;
   createdAt: string;
@@ -61,6 +65,8 @@ export interface AuthUser {
   emailVerifiedAt: string | null;
   accountStatus: AccountStatus;
   platformRole: PlatformRole;
+  hasPassword?: boolean;
+  googleLinked?: boolean;
   createdAt: string;
 }
 
@@ -95,6 +101,8 @@ export interface PublicStudentProfile extends UserProfile {
     logoUrl: string | null;
     city: string | null;
     state: string | null;
+    status?: CollegeMembershipStatus;
+    source?: CollegeMembershipSource;
     verificationStatus: CollegeVerificationStatus;
   }>;
   ratingSummary: {

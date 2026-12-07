@@ -99,10 +99,13 @@ export default async function HomePage() {
                     <h2 className="text-base font-semibold text-[#171717]">
                       Welcome back, {auth.profile?.fullName}
                     </h2>
-                    {primaryMembership && (
-                      <Badge tone="sky">
-                        {primaryMembership.college.shortName ?? primaryMembership.college.name}
+                    {primaryMembership ? (
+                      <Badge tone="lime">
+                        {primaryMembership.college.shortName ?? primaryMembership.college.name} ·
+                        Active
                       </Badge>
+                    ) : (
+                      <Badge tone="butter">Select your college</Badge>
                     )}
                   </div>
                   <p className="mt-1 text-sm text-[#57534E]">
@@ -113,6 +116,14 @@ export default async function HomePage() {
               </div>
 
               <div className="flex flex-wrap gap-2">
+                {!primaryMembership && (
+                  <Link
+                    href="/onboarding"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#b4df56] bg-[#C8F36A] px-3.5 text-xs font-semibold text-[#171717] transition-colors hover:bg-[#B9E855]"
+                  >
+                    Select your college
+                  </Link>
+                )}
                 {needsEmailVerification && (
                   <Link
                     href="/verify-email"

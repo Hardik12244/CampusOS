@@ -2,6 +2,7 @@ import { Building2, Calendar, CheckCircle2, GraduationCap, Pencil, Star } from "
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { MessageStudentButton } from "@/components/profile/MessageStudentButton";
+import { ReportMembershipButton } from "@/components/profile/ReportMembershipButton";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
@@ -82,11 +83,19 @@ export default async function PublicProfilePage({ params }: PublicProfilePagePro
                   </Link>
                 </div>
               ) : (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <MessageStudentButton
                     recipientUserId={profile.userId}
                     recipientName={profile.fullName}
                   />
+                  {primaryCollege && (
+                    <ReportMembershipButton
+                      reportedUserId={profile.userId}
+                      collegeId={primaryCollege.id}
+                      collegeName={primaryCollege.name}
+                      studentName={profile.fullName}
+                    />
+                  )}
                 </div>
               )}
             </div>

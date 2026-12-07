@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import {
   AccountStatus,
+  CollegeMembershipStatus,
   CollegeRole,
   CollegeVerificationStatus,
   PlatformRole,
@@ -25,6 +26,8 @@ export interface AuthContext {
     emailVerifiedAt: Date | null;
     accountStatus: AccountStatus;
     platformRole: PlatformRole;
+    hasPassword: boolean;
+    googleLinked: boolean;
     createdAt: Date;
   };
   profile: Profile | null;
@@ -57,12 +60,15 @@ export async function resolveAuthenticatedSessionFromToken(
         select: {
           id: true,
           email: true,
+          passwordHash: true,
+          googleSub: true,
           emailVerifiedAt: true,
           accountStatus: true,
           platformRole: true,
           createdAt: true,
           profile: true,
           memberships: {
+            where: { status: CollegeMembershipStatus.ACTIVE },
             include: { college: true },
             orderBy: { createdAt: "asc" },
           },
@@ -98,6 +104,8 @@ export async function resolveAuthenticatedSessionFromToken(
       emailVerifiedAt: session.user.emailVerifiedAt,
       accountStatus: session.user.accountStatus,
       platformRole: session.user.platformRole,
+      hasPassword: Boolean(session.user.passwordHash),
+      googleLinked: Boolean(session.user.googleSub),
       createdAt: session.user.createdAt,
     },
     profile: session.user.profile,
@@ -162,6 +170,7 @@ export function requireCollegeAdmin(collegeIdParam = "collegeId") {
     const isCollegeAdmin = req.auth.memberships.some(
       (membership) =>
         membership.collegeId === targetCollegeId &&
+        membership.status === CollegeMembershipStatus.ACTIVE &&
         membership.role === CollegeRole.COLLEGE_ADMIN &&
         membership.verificationStatus === CollegeVerificationStatus.VERIFIED,
     );

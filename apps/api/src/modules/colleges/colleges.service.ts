@@ -1,6 +1,11 @@
 import {
+  CollegeMembershipReportStatus,
+  CollegeMembershipSource,
+  CollegeMembershipStatus,
   CollegeRole,
   CollegeVerificationStatus,
+  type College,
+  type CollegeMembership,
   type Prisma,
   getPrismaClient,
 } from "@campus-os/database";
@@ -214,27 +219,22 @@ export async function getCollegeVerificationOptions(collegeId: string) {
     verificationOptions: {
       emailDomainVerificationAvailable: domains.length > 0,
       allowedEmailDomains: domains,
-      manualVerificationPlanned: true,
+      manualVerificationPlanned: false,
       note:
         domains.length > 0
-          ? "Accounts verified with an approved institutional email domain are verified automatically."
-          : "Official institutional email domains are not yet configured for this college. Your membership stays pending until domain verification or manual campus review is enabled.",
+          ? "Selecting this college grants immediate active membership. Institutional email domains are also recognized automatically."
+          : "Selecting this college grants immediate active student membership as a self-declared campus member.",
     },
   };
 }
 
-export async function getUserCollegeMemberships(userId: string) {
-  const prisma = getPrismaClient();
-  const memberships = await prisma.collegeMembership.findMany({
-    where: { userId },
-    include: { college: true },
-    orderBy: { createdAt: "asc" },
-  });
-
-  return memberships.map((membership) => ({
+function serializeMembership(membership: CollegeMembership & { college: College }) {
+  return {
     id: membership.id,
     collegeId: membership.collegeId,
     role: membership.role,
+    status: membership.status,
+    source: membership.source,
     verificationStatus: membership.verificationStatus,
     verifiedAt: membership.verifiedAt,
     createdAt: membership.createdAt,
@@ -248,7 +248,18 @@ export async function getUserCollegeMemberships(userId: string) {
       state: membership.college.state,
       logoUrl: membership.college.logoUrl,
     },
-  }));
+  };
+}
+
+export async function getUserCollegeMemberships(userId: string) {
+  const prisma = getPrismaClient();
+  const memberships = await prisma.collegeMembership.findMany({
+    where: { userId, status: CollegeMembershipStatus.ACTIVE },
+    include: { college: true },
+    orderBy: { createdAt: "asc" },
+  });
+
+  return memberships.map(serializeMembership);
 }
 
 export async function selectCollegeMembership(params: {
@@ -283,24 +294,14 @@ export async function selectCollegeMembership(params: {
   });
 
   if (existing) {
-    return {
-      id: existing.id,
-      collegeId: existing.collegeId,
-      role: existing.role,
-      verificationStatus: existing.verificationStatus,
-      verifiedAt: existing.verifiedAt,
-      createdAt: existing.createdAt,
-      college: {
-        id: existing.college.id,
-        name: existing.college.name,
-        slug: existing.college.slug,
-        shortName: existing.college.shortName,
-        university: existing.college.university,
-        city: existing.college.city,
-        state: existing.college.state,
-        logoUrl: existing.college.logoUrl,
-      },
-    };
+    if (existing.status === CollegeMembershipStatus.REMOVED) {
+      throw new AppError(
+        403,
+        "MEMBERSHIP_REMOVED",
+        "Your membership for this college was removed by an administrator.",
+      );
+    }
+    return serializeMembership(existing);
   }
 
   const emailDomain = params.userEmail.split("@")[1]?.toLowerCase() ?? "";
@@ -314,6 +315,10 @@ export async function selectCollegeMembership(params: {
       userId: params.userId,
       collegeId: college.id,
       role: CollegeRole.STUDENT,
+      status: CollegeMembershipStatus.ACTIVE,
+      source: domainMatches
+        ? CollegeMembershipSource.EMAIL_DOMAIN
+        : CollegeMembershipSource.SELF_DECLARED,
       verificationStatus: domainMatches
         ? CollegeVerificationStatus.VERIFIED
         : CollegeVerificationStatus.PENDING,
@@ -322,22 +327,157 @@ export async function selectCollegeMembership(params: {
     include: { college: true },
   });
 
-  return {
-    id: created.id,
-    collegeId: created.collegeId,
-    role: created.role,
-    verificationStatus: created.verificationStatus,
-    verifiedAt: created.verifiedAt,
-    createdAt: created.createdAt,
-    college: {
-      id: created.college.id,
-      name: created.college.name,
-      slug: created.college.slug,
-      shortName: created.college.shortName,
-      university: created.college.university,
-      city: created.college.city,
-      state: created.college.state,
-      logoUrl: created.college.logoUrl,
+  return serializeMembership(created);
+}
+
+export async function changeSelectedCollege(params: {
+  userId: string;
+  userEmail: string;
+  emailVerifiedAt: Date | null;
+  collegeId: string;
+}) {
+  const prisma = getPrismaClient();
+
+  const college = await prisma.college.findFirst({
+    where: { id: params.collegeId, isActive: true },
+    include: {
+      emailDomains: {
+        where: { isActive: true },
+      },
     },
-  };
+  });
+
+  if (!college) {
+    throw new AppError(400, "INVALID_COLLEGE", "Selected college was not found or is inactive");
+  }
+
+  const existingTarget = await prisma.collegeMembership.findUnique({
+    where: {
+      userId_collegeId: {
+        userId: params.userId,
+        collegeId: college.id,
+      },
+    },
+    include: { college: true },
+  });
+
+  if (existingTarget?.status === CollegeMembershipStatus.REMOVED) {
+    throw new AppError(
+      403,
+      "MEMBERSHIP_REMOVED",
+      "Your membership for this college was removed by an administrator.",
+    );
+  }
+
+  const emailDomain = params.userEmail.split("@")[1]?.toLowerCase() ?? "";
+  const domainMatches =
+    Boolean(params.emailVerifiedAt) &&
+    college.emailDomains.some((entry) => entry.domain.toLowerCase() === emailDomain);
+  const now = new Date();
+
+  const membership = await prisma.$transaction(async (tx) => {
+    await tx.collegeMembership.deleteMany({
+      where: {
+        userId: params.userId,
+        collegeId: { not: college.id },
+        status: CollegeMembershipStatus.ACTIVE,
+        role: CollegeRole.STUDENT,
+      },
+    });
+
+    if (existingTarget) {
+      return existingTarget;
+    }
+
+    return tx.collegeMembership.create({
+      data: {
+        userId: params.userId,
+        collegeId: college.id,
+        role: CollegeRole.STUDENT,
+        status: CollegeMembershipStatus.ACTIVE,
+        source: domainMatches
+          ? CollegeMembershipSource.EMAIL_DOMAIN
+          : CollegeMembershipSource.SELF_DECLARED,
+        verificationStatus: domainMatches
+          ? CollegeVerificationStatus.VERIFIED
+          : CollegeVerificationStatus.PENDING,
+        verifiedAt: domainMatches ? now : null,
+      },
+      include: { college: true },
+    });
+  });
+
+  return serializeMembership(membership);
+}
+
+export async function reportIncorrectCollegeMembership(params: {
+  reporterUserId: string;
+  reportedUserId: string;
+  collegeId: string;
+  reason: string;
+}) {
+  if (params.reporterUserId === params.reportedUserId) {
+    throw new AppError(
+      400,
+      "CANNOT_REPORT_SELF",
+      "You can change your own college from Account Settings.",
+    );
+  }
+
+  const prisma = getPrismaClient();
+
+  const targetMembership = await prisma.collegeMembership.findFirst({
+    where: {
+      userId: params.reportedUserId,
+      collegeId: params.collegeId,
+      status: CollegeMembershipStatus.ACTIVE,
+    },
+    select: { id: true },
+  });
+
+  if (!targetMembership) {
+    throw new AppError(
+      404,
+      "MEMBERSHIP_NOT_FOUND",
+      "Active college membership not found for this student.",
+    );
+  }
+
+  const existingOpen = await prisma.collegeMembershipReport.findFirst({
+    where: {
+      reporterUserId: params.reporterUserId,
+      reportedUserId: params.reportedUserId,
+      collegeId: params.collegeId,
+      status: CollegeMembershipReportStatus.OPEN,
+    },
+    select: { id: true },
+  });
+
+  if (existingOpen) {
+    throw new AppError(
+      409,
+      "REPORT_ALREADY_OPEN",
+      "You have already submitted an open report for this membership.",
+    );
+  }
+
+  const report = await prisma.collegeMembershipReport.create({
+    data: {
+      reporterUserId: params.reporterUserId,
+      reportedUserId: params.reportedUserId,
+      collegeId: params.collegeId,
+      reason: params.reason.trim(),
+      status: CollegeMembershipReportStatus.OPEN,
+    },
+    select: {
+      id: true,
+      reportedUserId: true,
+      collegeId: true,
+      reason: true,
+      status: true,
+      createdAt: true,
+    },
+  });
+
+  return report;
 }

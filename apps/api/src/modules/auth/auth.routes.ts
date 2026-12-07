@@ -8,6 +8,8 @@ import {
 import {
   changePasswordController,
   forgotPasswordController,
+  googleAuthCallbackController,
+  googleAuthStartController,
   loginController,
   logoutAllController,
   logoutController,
@@ -22,6 +24,8 @@ export const authRouter: Router = Router();
 
 authRouter.post("/register", authRateLimiter, registerController);
 authRouter.post("/login", authRateLimiter, loginController);
+authRouter.get("/google", authRateLimiter, googleAuthStartController);
+authRouter.get("/google/callback", authRateLimiter, googleAuthCallbackController);
 authRouter.post("/logout", logoutController);
 authRouter.post("/logout-all", requireAuth, logoutAllController);
 authRouter.get("/me", requireAuth, meController);

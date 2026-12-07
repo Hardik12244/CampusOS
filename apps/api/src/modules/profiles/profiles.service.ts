@@ -1,4 +1,4 @@
-import { AccountStatus, getPrismaClient } from "@campus-os/database";
+import { AccountStatus, CollegeMembershipStatus, getPrismaClient } from "@campus-os/database";
 import { AppError } from "../../middleware/errorHandler.js";
 import { deleteAvatarObject, uploadAvatarObject } from "../../services/storage/storage.service.js";
 import { isPrismaUniqueConstraintError } from "../auth/auth.service.js";
@@ -28,8 +28,11 @@ export async function getPublicProfileByUsername(username: string) {
         select: {
           accountStatus: true,
           memberships: {
+            where: { status: CollegeMembershipStatus.ACTIVE },
             orderBy: { createdAt: "asc" },
             select: {
+              status: true,
+              source: true,
               verificationStatus: true,
               college: {
                 select: {
@@ -107,6 +110,8 @@ export async function getPublicProfileByUsername(username: string) {
     createdAt: profile.createdAt,
     colleges: profile.user.memberships.map((membership) => ({
       ...membership.college,
+      status: membership.status,
+      source: membership.source,
       verificationStatus: membership.verificationStatus,
     })),
     ratingSummary: {
