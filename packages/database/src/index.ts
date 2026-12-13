@@ -18,6 +18,10 @@ function createDatabaseClients(): { pool: Pool; client: PrismaClient } {
   const client = new PrismaClient({
     adapter,
     log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
+    transactionOptions: {
+      maxWait: 10_000,
+      timeout: 20_000,
+    },
   });
 
   return { pool, client };
@@ -62,11 +66,17 @@ export {
   CollegeRole,
   CollegeVerificationStatus,
   ConversationType,
+  DisputeResolutionDecision,
+  DisputeStatus,
   JobActivityType,
   JobAgreementStatus,
+  JobPaymentState,
   JobStatus,
   MessageType,
+  ModerationReportTargetType,
   NotificationType,
+  PaymentEventSource,
+  PaymentMode,
   PaymentStatus,
   PlatformRole,
   Prisma,
@@ -76,6 +86,7 @@ export {
   VendorStatus,
 } from "./generated/prisma/client.js";
 export type {
+  AdminAuditLog,
   AssignmentAttachment,
   AssignmentBudgetHistory,
   AssignmentRequest,
@@ -87,6 +98,7 @@ export type {
   CollegeMembershipReport,
   Conversation,
   ConversationParticipant,
+  Dispute,
   EmailVerificationToken,
   JobActivity,
   JobAgreement,
@@ -100,8 +112,10 @@ export type {
   MakerPayoutAccount,
   Message,
   MessageAttachment,
+  ModerationReport,
   Notification,
   PasswordResetToken,
+  PaymentEvent,
   PrismaClient,
   Profile,
   Session,

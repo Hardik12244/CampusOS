@@ -102,6 +102,9 @@ enum JobActivityType {
   CANCELLATION_ACCEPTED
   CANCELLATION_REJECTED
   REVIEW_SUBMITTED
+  DISPUTE_OPENED
+  DISPUTE_RESOLVED
+  PAYMENT_UPDATED
 }
 
 enum ConversationType {
@@ -135,6 +138,64 @@ enum NotificationType {
   PAYMENT_CONFIRMED
   SETTLEMENT_UPDATED
   REFUND_UPDATED
+  DISPUTE_OPENED
+  DISPUTE_RESOLVED
+  DEADLINE_REMINDER
+}
+
+enum PaymentMode {
+  MOCK
+  CASHFREE_SANDBOX
+}
+
+enum JobPaymentState {
+  NOT_REQUIRED
+  AWAITING_PAYMENT
+  PAYMENT_PENDING
+  PAID
+  WORK_IN_PROGRESS
+  SUBMITTED
+  REVISION_REQUESTED
+  APPROVED
+  SETTLEMENT_PENDING
+  SETTLEMENT_INITIATED
+  SETTLED
+  REFUND_PENDING
+  REFUNDED
+  DISPUTED
+  PAYMENT_FAILED
+  SETTLEMENT_FAILED
+}
+
+enum PaymentEventSource {
+  USER
+  SYSTEM
+  CASHFREE_API
+  CASHFREE_WEBHOOK
+  MOCK_SIMULATION
+  ADMIN
+}
+
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED_REFUND
+  RESOLVED_RELEASE
+  REJECTED
+}
+
+enum DisputeResolutionDecision {
+  NO_ACTION
+  REFUND_CLIENT
+  RELEASE_TO_MAKER
+  PARTIAL_SPLIT
+  REJECT_DISPUTE
+}
+
+enum ModerationReportTargetType {
+  USER
+  ASSIGNMENT_REQUEST
+  JOB
 }
 
 enum PaymentStatus {
@@ -214,10 +275,18 @@ model User {
   membershipReportsFiled  CollegeMembershipReport[] @relation("FiledMembershipReports")
   membershipReportsAgainst CollegeMembershipReport[] @relation("ReportedMembershipUsers")
   resolvedMembershipReports CollegeMembershipReport[] @relation("ResolvedMembershipReports")
-  payoutAccount           MakerPayoutAccount?
-  paymentsMade            JobPaymentOrder[]        @relation("PaymentsMade")
-  paymentsReceived        JobPaymentOrder[]        @relation("PaymentsReceived")
-  refundsInitiated        JobRefund[]              @relation("RefundsInitiated")
+  payoutAccounts            MakerPayoutAccount[]
+  paymentsMade              JobPaymentOrder[]        @relation("PaymentsMade")
+  paymentsReceived          JobPaymentOrder[]        @relation("PaymentsReceived")
+  refundsInitiated          JobRefund[]              @relation("RefundsInitiated")
+  disputesRaised            Dispute[]                @relation("DisputesRaised")
+  disputesAgainst           Dispute[]                @relation("DisputesAgainst")
+  disputesResolved          Dispute[]                @relation("DisputesResolved")
+  paymentEvents             PaymentEvent[]           @relation("PaymentEventActor")
+  adminAuditLogs            AdminAuditLog[]          @relation("AdminAuditActor")
+  moderationReportsFiled    ModerationReport[]       @relation("FiledModerationReports")
+  moderationReportsAgainst  ModerationReport[]       @relation("ReportedTargetUsers")
+  moderationReportsResolved ModerationReport[]       @relation("ResolvedModerationReports")
 
   @@index([accountStatus])
   @@map("users")
@@ -267,6 +336,8 @@ model College {
   bids               Bid[]
   agreements         JobAgreement[]
   conversations      Conversation[]
+  disputes           Dispute[]
+  moderationReports  ModerationReport[]
 
   @@index([isActive, name])
   @@index([isActive, shortName])
@@ -404,6 +475,8 @@ model AssignmentRequest {
   createdAt              DateTime                @default(now())
   updatedAt              DateTime                @updatedAt
   deletedAt              DateTime?
+  moderatedAt            DateTime?
+  moderationReason       String?
 
   requester        User                   @relation("RequestedAssignments", fields: [requesterId], references: [id], onDelete: Cascade)
   selectedProvider User?                  @relation("SelectedProviderRequests", fields: [selectedProviderId], references: [id], onDelete: SetNull)
@@ -412,6 +485,7 @@ model AssignmentRequest {
   bids             Bid[]
   budgetHistory    AssignmentBudgetHistory[]
   agreement        JobAgreement?
+  moderationReports ModerationReport[]
 
   @@index([collegeId, status, createdAt])
   @@index([collegeId, status, category])
@@ -488,16 +562,18 @@ model JobAgreement {
   collegeId           String
   agreedPricePaise    Int
   agreedDeadline      DateTime
-  status              JobAgreementStatus @default(ACTIVE)
-  jobStatus           JobStatus          @default(AWARDED)
-  startedAt           DateTime?
-  submittedAt         DateTime?
-  completedAt         DateTime?
-  cancelledAt         DateTime?
-  approvedById        String?
-  lastActivityAt      DateTime           @default(now())
-  createdAt           DateTime           @default(now())
-  updatedAt           DateTime           @updatedAt
+  status                 JobAgreementStatus @default(ACTIVE)
+  jobStatus              JobStatus          @default(AWARDED)
+  paymentState           JobPaymentState    @default(NOT_REQUIRED)
+  startedAt              DateTime?
+  submittedAt            DateTime?
+  completedAt            DateTime?
+  cancelledAt            DateTime?
+  approvedById           String?
+  deadlineReminderSentAt DateTime?
+  lastActivityAt         DateTime           @default(now())
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
 
   assignmentRequest    AssignmentRequest        @relation(fields: [assignmentRequestId], references: [id], onDelete: Cascade)
   acceptedBid          Bid                      @relation(fields: [acceptedBidId], references: [id], onDelete: Cascade)
@@ -511,6 +587,9 @@ model JobAgreement {
   reviews              JobReview[]
   conversation         Conversation?
   paymentOrders        JobPaymentOrder[]
+  paymentEvents        PaymentEvent[]
+  disputes             Dispute[]
+  moderationReports    ModerationReport[]
 
   @@index([requesterId, status, createdAt])
   @@index([providerId, status, createdAt])
@@ -518,6 +597,7 @@ model JobAgreement {
   @@index([providerId, jobStatus, lastActivityAt])
   @@index([collegeId, status])
   @@index([collegeId, jobStatus])
+  @@index([paymentState])
   @@map("job_agreements")
 }
 
@@ -712,7 +792,9 @@ model Notification {
 
 model MakerPayoutAccount {
   id                String            @id @default(cuid())
-  userId            String            @unique
+  userId            String
+  paymentMode       PaymentMode       @default(CASHFREE_SANDBOX)
+  provider          String            @default("CASHFREE")
   cashfreeVendorId  String            @unique
   accountType       VendorAccountType
   displayName       String
@@ -725,6 +807,8 @@ model MakerPayoutAccount {
   scheduleOption    Int               @default(1)
   status            VendorStatus      @default(PENDING)
   isSandboxVendor   Boolean           @default(true)
+  failureReason     String?
+  verificationNotes String?
   lastSyncedAt      DateTime?
   rawResponse       Json?
   createdAt         DateTime          @default(now())
@@ -732,42 +816,51 @@ model MakerPayoutAccount {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, paymentMode])
   @@index([status])
+  @@index([paymentMode, status])
   @@map("maker_payout_accounts")
 }
 
 model JobPaymentOrder {
-  id                  String           @id @default(cuid())
-  jobId               String
-  orderId             String           @unique
-  cfOrderId           String?          @unique
-  cfPaymentId         String?
-  paymentSessionId    String?
-  payerId             String
-  payeeId             String
-  currency            String           @default("INR")
-  grossAmountPaise    Int
-  platformFeeBps      Int
-  platformFeePaise    Int
-  makerSharePaise     Int
-  refundedAmountPaise Int              @default(0)
-  status              PaymentStatus    @default(CREATED)
-  splitStatus         SplitOrderStatus @default(NOT_REQUESTED)
-  isSandbox           Boolean          @default(true)
-  paidAt              DateTime?
-  expiresAt           DateTime?
-  failureReason       String?
-  rawLastResponse     Json?
-  createdAt           DateTime         @default(now())
-  updatedAt           DateTime         @updatedAt
+  id                       String           @id @default(cuid())
+  jobId                    String
+  paymentMode              PaymentMode      @default(CASHFREE_SANDBOX)
+  provider                 String           @default("CASHFREE")
+  orderId                  String           @unique
+  cfOrderId                String?          @unique
+  cfPaymentId              String?
+  paymentSessionId         String?
+  payerId                  String
+  payeeId                  String
+  currency                 String           @default("INR")
+  acceptedBidSnapshotPaise Int?
+  grossAmountPaise         Int
+  platformFeeBps           Int
+  platformFeePaise         Int
+  makerSharePaise          Int
+  refundedAmountPaise      Int              @default(0)
+  status                   PaymentStatus    @default(CREATED)
+  splitStatus              SplitOrderStatus @default(NOT_REQUESTED)
+  isSandbox                Boolean          @default(true)
+  paidAt                   DateTime?
+  webhookReceivedAt        DateTime?
+  expiresAt                DateTime?
+  failureReason            String?
+  rawLastResponse          Json?
+  createdAt                DateTime         @default(now())
+  updatedAt                DateTime         @updatedAt
 
   job             JobAgreement        @relation(fields: [jobId], references: [id], onDelete: Cascade)
   payer           User                @relation("PaymentsMade", fields: [payerId], references: [id], onDelete: Cascade)
   payee           User                @relation("PaymentsReceived", fields: [payeeId], references: [id], onDelete: Cascade)
   splitSettlement JobSplitSettlement?
   refunds         JobRefund[]
+  paymentEvents   PaymentEvent[]
+  disputes        Dispute[]
 
   @@index([jobId, status])
+  @@index([paymentMode, status, createdAt])
   @@index([payerId, createdAt])
   @@index([payeeId, status, createdAt])
   @@map("job_payment_orders")
@@ -826,18 +919,136 @@ model JobRefund {
 }
 
 model CashfreeWebhookEvent {
-  id                String    @id @default(cuid())
-  eventKey          String    @unique
-  eventType         String
-  orderId           String?
-  vendorId          String?
-  signatureVerified Boolean
-  processedAt       DateTime?
-  processingError   String?
-  payload           Json
-  createdAt         DateTime  @default(now())
+  id                 String      @id @default(cuid())
+  eventKey           String      @unique
+  paymentMode        PaymentMode @default(CASHFREE_SANDBOX)
+  provider           String      @default("CASHFREE")
+  eventType          String
+  orderId            String?
+  vendorId           String?
+  signatureVerified  Boolean
+  isDuplicateAttempt Boolean     @default(false)
+  duplicateCount     Int         @default(0)
+  lastAttemptAt      DateTime?
+  processedAt        DateTime?
+  processingError    String?
+  payload            Json
+  createdAt          DateTime    @default(now())
 
   @@index([eventType, createdAt])
+  @@index([paymentMode, createdAt])
   @@index([orderId])
   @@map("cashfree_webhook_events")
+}
+
+model PaymentEvent {
+  id             String             @id @default(cuid())
+  jobId          String
+  paymentOrderId String?
+  disputeId      String?
+  paymentMode    PaymentMode
+  provider       String
+  eventType      String
+  source         PaymentEventSource
+  previousState  String?
+  nextState      String?
+  amountPaise    Int?
+  actorId        String?
+  message        String
+  metadata       Json?
+  createdAt      DateTime           @default(now())
+
+  job          JobAgreement     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  paymentOrder JobPaymentOrder? @relation(fields: [paymentOrderId], references: [id], onDelete: SetNull)
+  dispute      Dispute?         @relation(fields: [disputeId], references: [id], onDelete: SetNull)
+  actor        User?            @relation("PaymentEventActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([jobId, createdAt])
+  @@index([paymentOrderId, createdAt])
+  @@index([paymentMode, createdAt])
+  @@index([eventType, createdAt])
+  @@map("payment_events")
+}
+
+model Dispute {
+  id             String                     @id @default(cuid())
+  jobId          String
+  paymentOrderId String?
+  raisedById     String
+  againstUserId  String
+  collegeId      String
+  reason         String
+  evidenceNotes  String?
+  evidenceUrls   String[]                   @default([])
+  status         DisputeStatus              @default(OPEN)
+  decision       DisputeResolutionDecision?
+  adminNotes     String?
+  resolutionNote String?
+  resolvedById   String?
+  resolvedAt     DateTime?
+  createdAt      DateTime                   @default(now())
+  updatedAt      DateTime                   @updatedAt
+
+  job           JobAgreement     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  paymentOrder  JobPaymentOrder? @relation(fields: [paymentOrderId], references: [id], onDelete: SetNull)
+  raisedBy      User             @relation("DisputesRaised", fields: [raisedById], references: [id], onDelete: Cascade)
+  againstUser   User             @relation("DisputesAgainst", fields: [againstUserId], references: [id], onDelete: Cascade)
+  resolvedBy    User?            @relation("DisputesResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+  college       College          @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  paymentEvents PaymentEvent[]
+
+  @@index([jobId, status])
+  @@index([status, createdAt])
+  @@index([collegeId, status])
+  @@index([raisedById, createdAt])
+  @@map("disputes")
+}
+
+model AdminAuditLog {
+  id          String   @id @default(cuid())
+  adminUserId String
+  action      String
+  targetType  String
+  targetId    String
+  summary     String
+  reason      String?
+  metadata    Json?
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  adminUser User @relation("AdminAuditActor", fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminUserId, createdAt])
+  @@index([targetType, targetId])
+  @@index([action, createdAt])
+  @@map("admin_audit_logs")
+}
+
+model ModerationReport {
+  id                  String                        @id @default(cuid())
+  reporterId          String
+  targetType          ModerationReportTargetType
+  targetUserId        String?
+  assignmentRequestId String?
+  jobId               String?
+  collegeId           String
+  reason              String
+  status              CollegeMembershipReportStatus @default(OPEN)
+  resolutionNote      String?
+  resolvedById        String?
+  resolvedAt          DateTime?
+  createdAt           DateTime                      @default(now())
+  updatedAt           DateTime                      @updatedAt
+
+  reporter          User               @relation("FiledModerationReports", fields: [reporterId], references: [id], onDelete: Cascade)
+  targetUser        User?              @relation("ReportedTargetUsers", fields: [targetUserId], references: [id], onDelete: Cascade)
+  assignmentRequest AssignmentRequest? @relation(fields: [assignmentRequestId], references: [id], onDelete: Cascade)
+  job               JobAgreement?      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  resolvedBy        User?              @relation("ResolvedModerationReports", fields: [resolvedById], references: [id], onDelete: SetNull)
+  college           College            @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+
+  @@index([collegeId, status, createdAt])
+  @@index([status, createdAt])
+  @@index([targetType, status])
+  @@map("moderation_reports")
 }

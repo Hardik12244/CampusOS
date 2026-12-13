@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
+import { PlatformRole } from "./generated/prisma/client.js";
 import { SEED_COLLEGES, type SeedCollegeRecord } from "./data/colleges.js";
 import { disconnectDatabase, getPrismaClient } from "./index.js";
 
@@ -90,6 +91,25 @@ export async function seedColleges(colleges: readonly SeedCollegeRecord[] = SEED
         create: { collegeId: college.id, domain, isActive: true },
       });
       configuredDomainsCount += 1;
+    }
+  }
+
+  const adminEmail = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
+  if (adminEmail) {
+    const existingAdminCandidate = await prisma.user.findUnique({
+      where: { email: adminEmail },
+      select: { id: true },
+    });
+    if (existingAdminCandidate) {
+      await prisma.user.update({
+        where: { id: existingAdminCandidate.id },
+        data: { platformRole: PlatformRole.PLATFORM_ADMIN },
+      });
+      console.info(`Promoted ${adminEmail} to PLATFORM_ADMIN.`);
+    } else {
+      console.info(
+        `SEED_ADMIN_EMAIL (${adminEmail}) not registered yet; skipping admin promotion.`,
+      );
     }
   }
 
