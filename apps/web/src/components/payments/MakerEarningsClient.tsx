@@ -90,6 +90,9 @@ export function MakerEarningsClient({
   const [scheduleOption, setScheduleOption] = useState(
     String(existingAccount?.scheduleOption ?? 1),
   );
+  const [mockVendorOutcome, setMockVendorOutcome] = useState<
+    "ACTIVE" | "PENDING" | "ACTION_REQUIRED" | "REJECTED"
+  >("ACTIVE");
 
   const [savingVendor, setSavingVendor] = useState(false);
   const [syncingVendor, setSyncingVendor] = useState(false);
@@ -227,6 +230,7 @@ export function MakerEarningsClient({
                   bankIfsc: bankIfsc.trim().toUpperCase(),
                 }),
             scheduleOption: Number(scheduleOption) || 1,
+            ...(data?.sandbox.isDemoMode ? { mockVendorOutcome } : {}),
           },
         },
       );
@@ -281,6 +285,11 @@ export function MakerEarningsClient({
         await apiRequest(`/api/payments/orders/${encodeURIComponent(orderId)}/sync-split`, {
           method: "POST",
         });
+      } else if (data?.sandbox.isDemoMode) {
+        await apiRequest(`/api/payments/mock/orders/${encodeURIComponent(orderId)}/simulate`, {
+          method: "POST",
+          body: { action: "SETTLEMENT_SUCCESS" },
+        });
       } else {
         await apiRequest(
           `/api/payments/orders/${encodeURIComponent(orderId)}/simulate-settlement`,
@@ -313,22 +322,26 @@ export function MakerEarningsClient({
   }
 
   const { sandbox, payoutAccount, summary, orders } = data;
+  const isDemoMode = sandbox.isDemoMode;
 
   return (
     <div className="bg-subtle-grid flex-1 px-4 py-8 sm:px-6 sm:py-10">
       <div className="mx-auto max-w-5xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <Badge tone="butter">
+            <Badge tone={isDemoMode ? "butter" : "sky"}>
               <FlaskConical className="h-3.5 w-3.5" />
-              Cashfree Easy Split · Sandbox Mode Only
+              {isDemoMode
+                ? "DEMO / SIMULATED PAYMENT MODE · NO REAL MONEY"
+                : "Cashfree Easy Split · Sandbox Mode Only"}
             </Badge>
             <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#171717]">
               Maker Earnings & Payouts
             </h1>
             <p className="mt-1 text-sm text-[#57534E]">
-              Configure your sandbox Easy Split vendor profile and monitor split & settlement
-              states.
+              {isDemoMode
+                ? "Configure your simulated demo payout account and preview earnings/payout flows without Cashfree calls."
+                : "Configure your sandbox Easy Split vendor profile and monitor split & settlement states."}
             </p>
           </div>
           <Button
@@ -348,36 +361,40 @@ export function MakerEarningsClient({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-[#5C4800]">
               <ShieldAlert className="h-4 w-4 shrink-0" />
-              Sandbox Simulation Only — Not Live Payouts
+              {isDemoMode
+                ? "DEMO / SIMULATED Payout Environment — Zero Cashfree Calls"
+                : "Sandbox Simulation Only — Not Live Payouts"}
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                loading={checkingEasySplit}
-                disabled={!sandbox.configured}
-                onClick={() => void handleCheckEasySplit()}
-              >
-                Check Easy Split Status
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                loading={enablingEasySplit}
-                disabled={!sandbox.configured}
-                onClick={() => void handleEnableEasySplit()}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                Enable Easy Split (Sandbox)
-              </Button>
-            </div>
+            {!isDemoMode && (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  loading={checkingEasySplit}
+                  disabled={!sandbox.configured}
+                  onClick={() => void handleCheckEasySplit()}
+                >
+                  Check Easy Split Status
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  loading={enablingEasySplit}
+                  disabled={!sandbox.configured}
+                  onClick={() => void handleEnableEasySplit()}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Enable Easy Split (Sandbox)
+                </Button>
+              </div>
+            )}
           </div>
           <p className="text-xs text-[#5C4800]">
-            Sandbox Easy Split endpoints let you register test vendors and simulate vendor
-            settlements, but do not substitute for live Cashfree marketplace underwriting or RBI
-            KYC.
+            {isDemoMode
+              ? "Mock vendor accounts and demo transactions are completely isolated from Cashfree Sandbox records and cannot be used in production."
+              : "Sandbox Easy Split endpoints let you register test vendors and simulate vendor settlements, but do not substitute for live Cashfree marketplace underwriting or RBI KYC."}
           </p>
           {easySplitStatusMsg && (
             <pre className="overflow-x-auto rounded-xl border border-[#F0DC7B] bg-white/80 p-2.5 font-mono text-[11px] text-[#171717]">
@@ -474,6 +491,9 @@ export function MakerEarningsClient({
                     : `Bank (••••${payoutAccount.bankAccountLast4} · ${payoutAccount.bankIfsc})`}
                 </strong>
               </span>
+              {payoutAccount.failureReason && (
+                <span className="font-medium text-[#991B1B]">{payoutAccount.failureReason}</span>
+              )}
               {payoutAccount.lastSyncedAt && (
                 <span className="text-[#78716C]">
                   Synced <LocalDateTime iso={payoutAccount.lastSyncedAt} />
@@ -590,6 +610,30 @@ export function MakerEarningsClient({
                   onChange={(e) => setScheduleOption(e.target.value)}
                 />
               </FormField>
+
+              {isDemoMode && (
+                <FormField
+                  id="vendor-mock-outcome"
+                  label="Simulated onboarding outcome (DEMO)"
+                  helperText="Reproduce ACTIVE, PENDING, ACTION_REQUIRED, or REJECTED onboarding in mock mode."
+                >
+                  <select
+                    id="vendor-mock-outcome"
+                    value={mockVendorOutcome}
+                    onChange={(e) =>
+                      setMockVendorOutcome(
+                        e.target.value as "ACTIVE" | "PENDING" | "ACTION_REQUIRED" | "REJECTED",
+                      )
+                    }
+                    className="h-11 w-full rounded-2xl border border-[#E7E5E0] bg-white px-3.5 text-sm text-[#171717]"
+                  >
+                    <option value="ACTIVE">ACTIVE (Ready for splits)</option>
+                    <option value="PENDING">PENDING (Verification pending)</option>
+                    <option value="ACTION_REQUIRED">ACTION_REQUIRED (KYC incomplete)</option>
+                    <option value="REJECTED">REJECTED / BLOCKED (Onboarding failure)</option>
+                  </select>
+                </FormField>
+              )}
             </div>
 
             <Button

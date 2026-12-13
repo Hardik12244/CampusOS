@@ -433,7 +433,28 @@ export type JobActivityType =
   | "CANCELLATION_INITIATED"
   | "CANCELLATION_ACCEPTED"
   | "CANCELLATION_REJECTED"
-  | "REVIEW_SUBMITTED";
+  | "REVIEW_SUBMITTED"
+  | "DISPUTE_OPENED"
+  | "DISPUTE_RESOLVED"
+  | "PAYMENT_UPDATED";
+
+export type JobPaymentState =
+  | "NOT_REQUIRED"
+  | "AWAITING_PAYMENT"
+  | "PAYMENT_PENDING"
+  | "PAID"
+  | "WORK_IN_PROGRESS"
+  | "SUBMITTED"
+  | "REVISION_REQUESTED"
+  | "APPROVED"
+  | "SETTLEMENT_PENDING"
+  | "SETTLEMENT_INITIATED"
+  | "SETTLED"
+  | "REFUND_PENDING"
+  | "REFUNDED"
+  | "DISPUTED"
+  | "PAYMENT_FAILED"
+  | "SETTLEMENT_FAILED";
 
 export interface JobPendingCancellationSummary {
   id: string;
@@ -453,6 +474,7 @@ export interface JobItem {
   agreedPricePaise: number;
   agreedDeadline: string;
   jobStatus: JobStatus;
+  paymentState?: JobPaymentState;
   startedAt: string | null;
   submittedAt: string | null;
   completedAt: string | null;
@@ -578,7 +600,13 @@ export type NotificationType =
   | "CANCELLATION_REQUESTED"
   | "CANCELLATION_REJECTED"
   | "REVIEW_RECEIVED"
-  | "SYSTEM_ANNOUNCEMENT";
+  | "SYSTEM_ANNOUNCEMENT"
+  | "PAYMENT_CONFIRMED"
+  | "SETTLEMENT_UPDATED"
+  | "REFUND_UPDATED"
+  | "DISPUTE_OPENED"
+  | "DISPUTE_RESOLVED"
+  | "DEADLINE_REMINDER";
 
 export interface ConversationParticipantSummary {
   userId: string;
@@ -704,9 +732,15 @@ export type SplitOrderStatus =
   | "REVERSED";
 export type RefundStatus = "PENDING" | "SUCCESS" | "FAILED" | "CANCELLED";
 
+export type PaymentMode = "MOCK" | "CASHFREE_SANDBOX";
+
 export interface CashfreeSandboxInfo {
-  environment: "sandbox";
+  environment: "sandbox" | "mock";
+  paymentMode: PaymentMode;
+  provider: string;
+  isDemoMode: boolean;
   sandboxOnly: true;
+  liveEnabled: false;
   baseUrl: string;
   apiVersion: string;
   platformFeeBps: number;
@@ -717,6 +751,8 @@ export interface CashfreeSandboxInfo {
 export interface MakerPayoutAccountItem {
   id: string;
   userId: string;
+  paymentMode: PaymentMode;
+  provider: string;
   cashfreeVendorId: string;
   accountType: VendorAccountType;
   displayName: string;
@@ -729,9 +765,48 @@ export interface MakerPayoutAccountItem {
   scheduleOption: number;
   status: VendorStatus;
   isSandboxVendor: boolean;
+  failureReason?: string | null;
+  verificationNotes?: string | null;
   lastSyncedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type DisputeStatus =
+  "OPEN" | "UNDER_REVIEW" | "RESOLVED_REFUND" | "RESOLVED_RELEASE" | "REJECTED";
+
+export type DisputeResolutionDecision =
+  "NO_ACTION" | "REFUND_CLIENT" | "RELEASE_TO_MAKER" | "PARTIAL_SPLIT" | "REJECT_DISPUTE";
+
+export interface PaymentEventItem {
+  id: string;
+  jobId: string;
+  paymentOrderId: string | null;
+  disputeId: string | null;
+  paymentMode: PaymentMode;
+  provider: string;
+  eventType: string;
+  source: string;
+  previousState: string | null;
+  nextState: string | null;
+  amountPaise: number | null;
+  actorId: string | null;
+  message: string;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface JobDisputeSummary {
+  id: string;
+  status: DisputeStatus;
+  decision: DisputeResolutionDecision | null;
+  reason: string;
+  evidenceNotes: string | null;
+  resolutionNote: string | null;
+  raisedById: string;
+  againstUserId: string;
+  resolvedAt: string | null;
+  createdAt: string;
 }
 
 export interface JobSplitSettlementItem {
@@ -775,6 +850,8 @@ export interface JobRefundItem {
 export interface JobPaymentOrderItem {
   id: string;
   jobId: string;
+  paymentMode: PaymentMode;
+  provider: string;
   orderId: string;
   cfOrderId: string | null;
   cfPaymentId: string | null;
@@ -782,6 +859,7 @@ export interface JobPaymentOrderItem {
   payerId: string;
   payeeId: string;
   currency: string;
+  acceptedBidSnapshotPaise: number;
   grossAmountPaise: number;
   platformFeeBps: number;
   platformFeePaise: number;
@@ -790,7 +868,9 @@ export interface JobPaymentOrderItem {
   status: PaymentStatus;
   splitStatus: SplitOrderStatus;
   isSandbox: boolean;
+  isSimulated: boolean;
   paidAt: string | null;
+  webhookReceivedAt: string | null;
   expiresAt: string | null;
   failureReason: string | null;
   createdAt: string;
@@ -805,11 +885,12 @@ export interface JobPaymentOverviewResponse {
     id: string;
     title: string;
     jobStatus: JobStatus;
+    paymentState: JobPaymentState;
     agreedPricePaise: number;
     agreedDeadline: string;
     requesterId: string;
     providerId: string;
-    viewerRole: "REQUESTER" | "PROVIDER";
+    viewerRole: "REQUESTER" | "PROVIDER" | "ADMIN";
   };
   breakdown: {
     grossAmountPaise: number;
@@ -821,6 +902,8 @@ export interface JobPaymentOverviewResponse {
   makerVendorStatus: VendorStatus | null;
   activeOrder: JobPaymentOrderItem | null;
   orders: JobPaymentOrderItem[];
+  paymentEvents: PaymentEventItem[];
+  disputes: JobDisputeSummary[];
 }
 
 export interface MakerEarningsResponse {

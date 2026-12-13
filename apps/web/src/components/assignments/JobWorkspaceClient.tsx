@@ -65,6 +65,9 @@ const ACTIVITY_LABELS: Record<JobActivityType, string> = {
   CANCELLATION_ACCEPTED: "Cancellation accepted",
   CANCELLATION_REJECTED: "Cancellation declined",
   REVIEW_SUBMITTED: "Review submitted",
+  DISPUTE_OPENED: "Dispute opened",
+  DISPUTE_RESOLVED: "Dispute resolved",
+  PAYMENT_UPDATED: "Payment updated",
 };
 
 function ParticipantTile({
@@ -432,6 +435,11 @@ export function JobWorkspaceClient({
               <Badge tone="neutral">
                 {isRequester ? "You are the requester" : "You are the provider"}
               </Badge>
+              {job.paymentState && job.paymentState !== "NOT_REQUIRED" && (
+                <Badge tone={job.paymentState === "DISPUTED" ? "coral" : "lavender"}>
+                  Payment: {job.paymentState.replaceAll("_", " ")}
+                </Badge>
+              )}
             </div>
             <span className="text-xs text-[#78716C]">
               Last activity {formatRelativeTime(job.lastActivityAt)}
@@ -448,7 +456,7 @@ export function JobWorkspaceClient({
                 className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#171717] bg-[#C8F36A] px-3.5 text-xs font-semibold text-[#171717] transition-colors hover:bg-[#bce85d]"
               >
                 <CreditCard className="h-3.5 w-3.5" />
-                {isRequester ? "Pay & Easy Split (Sandbox)" : "Payment & Split Status"}
+                {isRequester ? "Pay & Split Status" : "Payment & Payout Status"}
               </Link>
               <Button
                 type="button"

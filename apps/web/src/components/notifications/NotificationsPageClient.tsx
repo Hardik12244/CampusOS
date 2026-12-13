@@ -50,6 +50,17 @@ function getNotificationVisual(type: NotificationType) {
       return { icon: AlertTriangle, label: "Cancellation", tone: "lavender" as const };
     case "REVIEW_RECEIVED":
       return { icon: Star, label: "Review", tone: "butter" as const };
+    case "PAYMENT_CONFIRMED":
+    case "SETTLEMENT_UPDATED":
+      return { icon: IndianRupee, label: "Payment", tone: "lime" as const };
+    case "REFUND_UPDATED":
+      return { icon: RotateCcw, label: "Refund", tone: "butter" as const };
+    case "DISPUTE_OPENED":
+      return { icon: AlertTriangle, label: "Dispute", tone: "butter" as const };
+    case "DISPUTE_RESOLVED":
+      return { icon: FileCheck2, label: "Resolved", tone: "sky" as const };
+    case "DEADLINE_REMINDER":
+      return { icon: Bell, label: "Deadline", tone: "butter" as const };
     default:
       return { icon: Bell, label: "Update", tone: "neutral" as const };
   }

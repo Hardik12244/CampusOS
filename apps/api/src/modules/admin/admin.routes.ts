@@ -6,8 +6,35 @@ import {
 } from "@campus-os/database";
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
-import { requireAuth, requireCollegeAdmin } from "../../middleware/auth.js";
+import {
+  requireAuth,
+  requireCollegeAdmin,
+  requirePlatformAdmin,
+  requireVerifiedEmail,
+} from "../../middleware/auth.js";
 import { AppError } from "../../middleware/errorHandler.js";
+import {
+  adminSimulateMockOrderController,
+  exportAdminCsvController,
+  getAdminJobDetailsController,
+  getAdminOverviewController,
+  getAdminRequestDetailsController,
+  getAdminUserDetailsController,
+  listAdminAuditLogsController,
+  listAdminDisputesController,
+  listAdminJobsController,
+  listAdminModerationReportsController,
+  listAdminPaymentEventsController,
+  listAdminPaymentsController,
+  listAdminRequestsController,
+  listAdminUsersController,
+  listAdminWebhooksController,
+  moderateAdminRequestController,
+  resolveAdminDisputeController,
+  resolveAdminModerationReportController,
+  triggerDeadlineRemindersController,
+  updateAdminUserStatusController,
+} from "./admin.platform.controller.js";
 
 const reviewMembershipSchema = z
   .object({
@@ -41,6 +68,32 @@ const resolveReportSchema = z
   .strict();
 
 export const adminRouter: Router = Router();
+
+const platformAdminRouter: Router = Router();
+platformAdminRouter.use(requireAuth, requireVerifiedEmail, requirePlatformAdmin);
+
+platformAdminRouter.get("/overview", getAdminOverviewController);
+platformAdminRouter.get("/users", listAdminUsersController);
+platformAdminRouter.get("/users/:userId", getAdminUserDetailsController);
+platformAdminRouter.patch("/users/:userId/status", updateAdminUserStatusController);
+platformAdminRouter.get("/jobs", listAdminJobsController);
+platformAdminRouter.get("/jobs/:jobId", getAdminJobDetailsController);
+platformAdminRouter.get("/assignments", listAdminRequestsController);
+platformAdminRouter.get("/assignments/:requestId", getAdminRequestDetailsController);
+platformAdminRouter.patch("/assignments/:requestId/moderate", moderateAdminRequestController);
+platformAdminRouter.get("/payments", listAdminPaymentsController);
+platformAdminRouter.get("/webhooks", listAdminWebhooksController);
+platformAdminRouter.get("/payment-events", listAdminPaymentEventsController);
+platformAdminRouter.post("/payments/:orderId/simulate", adminSimulateMockOrderController);
+platformAdminRouter.get("/disputes", listAdminDisputesController);
+platformAdminRouter.patch("/disputes/:disputeId/resolve", resolveAdminDisputeController);
+platformAdminRouter.get("/reports", listAdminModerationReportsController);
+platformAdminRouter.patch("/reports/:reportId", resolveAdminModerationReportController);
+platformAdminRouter.get("/audit-logs", listAdminAuditLogsController);
+platformAdminRouter.get("/export", exportAdminCsvController);
+platformAdminRouter.post("/notifications/deadline-reminders", triggerDeadlineRemindersController);
+
+adminRouter.use("/platform", platformAdminRouter);
 
 adminRouter.get(
   "/colleges/:collegeId/memberships",

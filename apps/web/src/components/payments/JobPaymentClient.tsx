@@ -127,6 +127,11 @@ export function JobPaymentClient({
   const [creatingRefund, setCreatingRefund] = useState(false);
   const [syncingRefundId, setSyncingRefundId] = useState<string | null>(null);
 
+  const [disputeReason, setDisputeReason] = useState("");
+  const [disputeEvidence, setDisputeEvidence] = useState("");
+  const [openingDispute, setOpeningDispute] = useState(false);
+  const [mockBusyAction, setMockBusyAction] = useState<string | null>(null);
+
   const autoVerifiedOrderRef = useRef<string | null>(null);
 
   const fetchOverview = useCallback(async () => {
@@ -240,7 +245,17 @@ export function JobPaymentClient({
       );
 
       if (!res.order.paymentSessionId) {
-        throw new Error("Cashfree did not return a payment_session_id for this order.");
+        throw new Error("Gateway did not return a payment session ID for this order.");
+      }
+
+      if (overview.sandbox.isDemoMode) {
+        await fetchOverview();
+        showToast({
+          tone: "success",
+          title: "DEMO simulated order created",
+          description: "Use the Demo Payment Simulator buttons below to complete or fail checkout.",
+        });
+        return;
       }
 
       const cashfree = await load({ mode: "sandbox" });
@@ -421,6 +436,70 @@ export function JobPaymentClient({
     }
   }
 
+  async function handleMockSimulate(orderId: string, action: string) {
+    setMockBusyAction(action);
+    try {
+      await apiRequest(`/api/payments/mock/orders/${encodeURIComponent(orderId)}/simulate`, {
+        method: "POST",
+        body: { action, reason: `User demo simulation (${action})` },
+      });
+      await fetchOverview();
+      router.refresh();
+      showToast({
+        tone: "success",
+        title: `DEMO simulation: ${action.replaceAll("_", " ")}`,
+        description: "Simulated locally — zero calls made to Cashfree.",
+      });
+    } catch (error) {
+      showToast({
+        tone: "error",
+        title: "Simulation blocked",
+        description: error instanceof ApiClientError ? error.message : "Could not simulate.",
+      });
+    } finally {
+      setMockBusyAction(null);
+    }
+  }
+
+  async function handleOpenDispute(event: FormEvent) {
+    event.preventDefault();
+    if (disputeReason.trim().length < 10) {
+      showToast({
+        tone: "error",
+        title: "Dispute reason required",
+        description: "Enter at least 10 characters describing the issue.",
+      });
+      return;
+    }
+    setOpeningDispute(true);
+    try {
+      await apiRequest(`/api/disputes/jobs/${encodeURIComponent(jobId)}`, {
+        method: "POST",
+        body: {
+          reason: disputeReason.trim(),
+          ...(disputeEvidence.trim() ? { evidenceNotes: disputeEvidence.trim() } : {}),
+        },
+      });
+      setDisputeReason("");
+      setDisputeEvidence("");
+      await fetchOverview();
+      router.refresh();
+      showToast({
+        tone: "success",
+        title: "Dispute opened",
+        description: "Settlements are paused while an admin reviews this dispute.",
+      });
+    } catch (error) {
+      showToast({
+        tone: "error",
+        title: "Could not open dispute",
+        description: error instanceof ApiClientError ? error.message : "Please try again.",
+      });
+    } finally {
+      setOpeningDispute(false);
+    }
+  }
+
   if (loading || !overview) {
     return (
       <div className="bg-subtle-grid flex-1 px-4 py-10 sm:px-6">
@@ -433,9 +512,20 @@ export function JobPaymentClient({
     );
   }
 
-  const { sandbox, job, breakdown, makerPayoutReady, makerVendorStatus, activeOrder, orders } =
-    overview;
+  const {
+    sandbox,
+    job,
+    breakdown,
+    makerPayoutReady,
+    makerVendorStatus,
+    activeOrder,
+    orders,
+    paymentEvents,
+    disputes,
+  } = overview;
+  const isDemoMode = sandbox.isDemoMode;
   const isRequester = job.viewerRole === "REQUESTER";
+  const hasActiveDispute = disputes.some((d) => d.status === "OPEN" || d.status === "UNDER_REVIEW");
   const isPaid =
     activeOrder?.status === "PAID" ||
     activeOrder?.status === "PARTIALLY_REFUNDED" ||
@@ -456,32 +546,61 @@ export function JobPaymentClient({
             Back to Job Workspace
           </Link>
 
-          <Badge tone="butter">
-            <FlaskConical className="h-3.5 w-3.5" />
-            Cashfree Sandbox Only · {sandbox.apiVersion}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="lavender">State: {job.paymentState.replaceAll("_", " ")}</Badge>
+            <Badge tone={isDemoMode ? "butter" : "sky"}>
+              <FlaskConical className="h-3.5 w-3.5" />
+              {isDemoMode
+                ? "DEMO / SIMULATED MODE · ZERO REAL MONEY"
+                : `Cashfree Sandbox Only · ${sandbox.apiVersion}`}
+            </Badge>
+          </div>
         </div>
 
-        {/* Sandbox Notice Banner */}
-        <Card tone="butter" padding="md" className="space-y-1.5">
-          <div className="flex items-center gap-2 text-sm font-semibold text-[#5C4800]">
+        {/* Payment Mode Notice Banner */}
+        <Card tone={isDemoMode ? "butter" : "sky"} padding="md" className="space-y-1.5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[#171717]">
             <ShieldAlert className="h-4 w-4 shrink-0" />
-            Cashfree Sandbox Environment (No Real Money)
+            {isDemoMode
+              ? "SIMULATED DEMO PAYMENT ENVIRONMENT (NO REAL MONEY OR CASHFREE CALLS)"
+              : "Cashfree Sandbox Environment (Test API Only — No Real Money)"}
           </div>
-          <p className="text-xs leading-relaxed text-[#5C4800]">
-            All checkouts, splits, refunds, and settlements run strictly against{" "}
-            <code className="rounded bg-white/70 px-1 py-0.5 font-mono">{sandbox.baseUrl}</code>.
-            Payment success is verified server-side via Cashfree REST APIs / signed webhooks before
-            recording <code className="font-mono">PAID</code>. Sandbox settlement simulation does
-            not prove live marketplace approval or production hold-until-client-approval escrow.
+          <p className="text-xs leading-relaxed text-[#44403C]">
+            {isDemoMode ? (
+              <>
+                CampusOS is currently running in <strong>PAYMENT_MODE=mock</strong>. Every payment,
+                settlement, and refund in this screen is simulated locally for demonstrations and
+                labeled <strong>DEMO / SIMULATED</strong> in PostgreSQL. Zero requests are sent to
+                Cashfree.
+              </>
+            ) : (
+              <>
+                All checkouts, splits, refunds, and settlements run strictly against{" "}
+                <code className="rounded bg-white/70 px-1 py-0.5 font-mono">{sandbox.baseUrl}</code>
+                . Payment success is verified server-side via Cashfree REST APIs / signed webhooks
+                before recording <code className="font-mono">PAID</code>.
+              </>
+            )}
           </p>
-          {!sandbox.configured && (
+          {!isDemoMode && !sandbox.configured && (
             <p className="mt-1 rounded-xl border border-[#F0DC7B] bg-white px-3 py-2 text-xs font-medium text-[#991B1B]">
               Backend Cashfree Sandbox credentials (`CASHFREE_CLIENT_ID` / `CASHFREE_CLIENT_SECRET`)
               are not configured yet in `.env`.
             </p>
           )}
         </Card>
+
+        {hasActiveDispute && (
+          <Card tone="coral" padding="md" className="space-y-1">
+            <p className="text-sm font-semibold text-[#991B1B]">
+              Active Dispute Open — Settlements Paused
+            </p>
+            <p className="text-xs text-[#7F1D1D]">
+              An active dispute is under review. Final approval and Easy Split / demo vendor payouts
+              are paused until an administrator records a resolution.
+            </p>
+          </Card>
+        )}
 
         {/* Job Payment Summary + Split Breakdown */}
         <Card padding="lg" className="space-y-5">
@@ -585,14 +704,52 @@ export function JobPaymentClient({
                   variant="lime"
                   size="lg"
                   loading={paying}
-                  disabled={!sandbox.configured}
+                  disabled={!sandbox.configured || hasActiveDispute}
                   onClick={() => void handleStartCheckout()}
                 >
                   <CreditCard className="h-4 w-4" />
-                  Pay {formatInrFromPaise(breakdown.grossAmountPaise)} in Sandbox
+                  {isDemoMode
+                    ? `Create DEMO Order (${formatInrFromPaise(breakdown.grossAmountPaise)})`
+                    : `Pay ${formatInrFromPaise(breakdown.grossAmountPaise)} in Sandbox`}
                 </Button>
 
-                {activeOrder && (
+                {isDemoMode && activeOrder && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="md"
+                      loading={mockBusyAction === "PAYMENT_SUCCESS"}
+                      onClick={() =>
+                        void handleMockSimulate(activeOrder.orderId, "PAYMENT_SUCCESS")
+                      }
+                    >
+                      Simulate Payment Success
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="md"
+                      loading={mockBusyAction === "PAYMENT_PENDING"}
+                      onClick={() =>
+                        void handleMockSimulate(activeOrder.orderId, "PAYMENT_PENDING")
+                      }
+                    >
+                      Simulate Pending
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="danger"
+                      size="md"
+                      loading={mockBusyAction === "PAYMENT_FAILED"}
+                      onClick={() => void handleMockSimulate(activeOrder.orderId, "PAYMENT_FAILED")}
+                    >
+                      Simulate Failure
+                    </Button>
+                  </>
+                )}
+
+                {!isDemoMode && activeOrder && (
                   <Button
                     type="button"
                     variant="secondary"
@@ -706,13 +863,14 @@ export function JobPaymentClient({
                   Sync Settlement Recon
                 </Button>
 
-                {activeOrder.splitSettlement && (
+                {activeOrder.splitSettlement && !isDemoMode && (
                   <>
                     <Button
                       type="button"
                       variant="secondary"
                       size="sm"
                       loading={simulatingStatus === "INITIATED"}
+                      disabled={hasActiveDispute}
                       onClick={() =>
                         void handleSimulateSettlement(activeOrder.orderId, "INITIATED")
                       }
@@ -724,6 +882,7 @@ export function JobPaymentClient({
                       variant="lime"
                       size="sm"
                       loading={simulatingStatus === "SUCCESS"}
+                      disabled={hasActiveDispute}
                       onClick={() => void handleSimulateSettlement(activeOrder.orderId, "SUCCESS")}
                     >
                       Simulate Settled
@@ -733,9 +892,51 @@ export function JobPaymentClient({
                       variant="danger"
                       size="sm"
                       loading={simulatingStatus === "FAILED"}
+                      disabled={hasActiveDispute}
                       onClick={() => void handleSimulateSettlement(activeOrder.orderId, "FAILED")}
                     >
                       Simulate Failed
+                    </Button>
+                  </>
+                )}
+
+                {isDemoMode && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      loading={mockBusyAction === "SETTLEMENT_INITIATED"}
+                      disabled={hasActiveDispute}
+                      onClick={() =>
+                        void handleMockSimulate(activeOrder.orderId, "SETTLEMENT_INITIATED")
+                      }
+                    >
+                      Demo Settlement Initiated
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="lime"
+                      size="sm"
+                      loading={mockBusyAction === "SETTLEMENT_SUCCESS"}
+                      disabled={hasActiveDispute}
+                      onClick={() =>
+                        void handleMockSimulate(activeOrder.orderId, "SETTLEMENT_SUCCESS")
+                      }
+                    >
+                      Demo Settle Maker
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="danger"
+                      size="sm"
+                      loading={mockBusyAction === "SETTLEMENT_FAILED"}
+                      disabled={hasActiveDispute}
+                      onClick={() =>
+                        void handleMockSimulate(activeOrder.orderId, "SETTLEMENT_FAILED")
+                      }
+                    >
+                      Demo Settlement Failed
                     </Button>
                   </>
                 )}
@@ -876,6 +1077,101 @@ export function JobPaymentClient({
                       {getPaymentBadge(ord.status).label}
                     </Badge>
                   </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
+
+        {/* Disputes & Evidence */}
+        <Card padding="lg" className="space-y-4">
+          <div>
+            <h2 className="text-lg font-semibold text-[#171717]">Disputes & Protection</h2>
+            <p className="mt-0.5 text-xs text-[#57534E]">
+              Raising a dispute pauses maker splits/settlements and escalates the job to CampusOS
+              administrators.
+            </p>
+          </div>
+
+          {disputes.length > 0 && (
+            <div className="space-y-2">
+              {disputes.map((d) => (
+                <div
+                  key={d.id}
+                  className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-3.5 text-xs space-y-1"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Badge
+                      tone={d.status === "OPEN" || d.status === "UNDER_REVIEW" ? "coral" : "lime"}
+                    >
+                      {d.status}
+                    </Badge>
+                    <LocalDateTime iso={d.createdAt} />
+                  </div>
+                  <p className="font-medium text-[#171717]">{d.reason}</p>
+                  {d.evidenceNotes && <p className="text-[#57534E]">Evidence: {d.evidenceNotes}</p>}
+                  {d.resolutionNote && (
+                    <p className="font-medium text-[#166534]">
+                      Admin resolution: {d.resolutionNote}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {!hasActiveDispute && job.viewerRole !== "ADMIN" && (
+            <form
+              onSubmit={(e) => void handleOpenDispute(e)}
+              className="space-y-3 rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-4"
+            >
+              <FormField id="dispute-reason" label="Dispute reason (min 10 chars)">
+                <Textarea
+                  id="dispute-reason"
+                  rows={2}
+                  value={disputeReason}
+                  onChange={(e) => setDisputeReason(e.target.value)}
+                  placeholder="Describe delivery mismatch, missing work, or payment dispute..."
+                />
+              </FormField>
+              <FormField id="dispute-evidence" label="Supporting evidence notes (optional)">
+                <Input
+                  id="dispute-evidence"
+                  value={disputeEvidence}
+                  onChange={(e) => setDisputeEvidence(e.target.value)}
+                  placeholder="Chat message timestamps, submission version, or links..."
+                />
+              </FormField>
+              <Button type="submit" variant="danger" size="sm" loading={openingDispute}>
+                <ShieldAlert className="h-3.5 w-3.5" />
+                Open Dispute & Pause Settlement
+              </Button>
+            </form>
+          )}
+        </Card>
+
+        {/* Financial Event Timeline */}
+        {paymentEvents.length > 0 && (
+          <Card padding="lg" className="space-y-3">
+            <h2 className="text-lg font-semibold text-[#171717]">Financial Event Timeline</h2>
+            <div className="divide-y divide-[#F0EFEA] text-xs">
+              {paymentEvents.map((ev) => (
+                <div
+                  key={ev.id}
+                  className="flex flex-wrap items-start justify-between gap-2 py-2.5"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone={ev.paymentMode === "MOCK" ? "butter" : "sky"}>
+                        {ev.paymentMode}
+                      </Badge>
+                      <span className="font-semibold text-[#171717]">{ev.eventType}</span>
+                    </div>
+                    <p className="text-[#57534E]">{ev.message}</p>
+                  </div>
+                  <span className="text-[#78716C]">
+                    <LocalDateTime iso={ev.createdAt} />
+                  </span>
                 </div>
               ))}
             </div>
