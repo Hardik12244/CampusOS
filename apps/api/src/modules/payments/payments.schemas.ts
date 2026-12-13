@@ -49,6 +49,7 @@ export const upsertVendorAccountSchema = z
       .regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, "Enter a valid 11-character IFSC code (e.g., HDFC0000001)")
       .optional(),
     scheduleOption: z.coerce.number().int().min(1).max(10).default(1),
+    mockVendorOutcome: z.enum(["ACTIVE", "PENDING", "ACTION_REQUIRED", "REJECTED"]).optional(),
   })
   .superRefine((data, ctx) => {
     if (data.accountType === "UPI" && !data.upiVpa) {
@@ -99,7 +100,31 @@ export const createRefundSchema = z.object({
   sandboxSimulationStatus: z.enum(["SUCCESS", "FAILED", "PENDING", "ACTIVE"]).optional(),
 });
 
+export const mockOrderSimulationSchema = z.object({
+  action: z.enum([
+    "PAYMENT_PENDING",
+    "PAYMENT_SUCCESS",
+    "PAYMENT_FAILED",
+    "SETTLEMENT_INITIATED",
+    "SETTLEMENT_SUCCESS",
+    "SETTLEMENT_FAILED",
+    "REFUND_INITIATED",
+    "REFUND_SUCCESS",
+    "REFUND_FAILED",
+  ]),
+  reason: z.string().trim().max(300).optional(),
+  refundId: z.string().trim().max(100).optional(),
+  amountPaise: z.coerce.number().int().positive().optional(),
+});
+
+export const mockVendorSimulationSchema = z.object({
+  status: z.enum(["ACTIVE", "PENDING", "ACTION_REQUIRED", "BLOCKED"]),
+  failureReason: z.string().trim().max(300).optional(),
+});
+
 export type UpsertVendorAccountInput = z.infer<typeof upsertVendorAccountSchema>;
 export type CreateJobOrderInput = z.infer<typeof createJobOrderSchema>;
 export type SimulateSettlementInput = z.infer<typeof simulateSettlementSchema>;
 export type CreateRefundInput = z.infer<typeof createRefundSchema>;
+export type MockOrderSimulationInput = z.infer<typeof mockOrderSimulationSchema>;
+export type MockVendorSimulationInput = z.infer<typeof mockVendorSimulationSchema>;

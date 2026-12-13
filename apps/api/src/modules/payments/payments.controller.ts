@@ -4,6 +4,8 @@ import {
   createJobOrderSchema,
   createRefundSchema,
   jobIdParamSchema,
+  mockOrderSimulationSchema,
+  mockVendorSimulationSchema,
   orderIdParamSchema,
   refundParamsSchema,
   simulateSettlementSchema,
@@ -19,6 +21,8 @@ import {
   getMyEarningsSummary,
   getMyPayoutAccount,
   processCashfreeWebhook,
+  simulateMockOrderAction,
+  simulateMockVendorStatus,
   simulateSandboxVendorSettlement,
   syncMyPayoutAccount,
   syncOrderRefundStatus,
@@ -156,6 +160,39 @@ export async function syncOrderRefundController(req: Request, res: Response): Pr
   }
   const { orderId, refundId } = refundParamsSchema.parse(req.params);
   const result = await syncOrderRefundStatus({ orderId, refundId, auth: req.auth });
+  res.json(result);
+}
+
+export async function simulateMockVendorStatusController(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  if (!req.auth) {
+    throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
+  }
+  const input = mockVendorSimulationSchema.parse(req.body);
+  const result = await simulateMockVendorStatus({
+    userId: req.auth.user.id,
+    input,
+  });
+  res.json(result);
+}
+
+export async function simulateMockOrderActionController(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  if (!req.auth) {
+    throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
+  }
+  const { orderId } = orderIdParamSchema.parse(req.params);
+  const input = mockOrderSimulationSchema.parse(req.body);
+  const result = await simulateMockOrderAction({
+    orderId,
+    auth: req.auth,
+    input,
+    allowParticipantInDev: true,
+  });
   res.json(result);
 }
 

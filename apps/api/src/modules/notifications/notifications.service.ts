@@ -1,5 +1,6 @@
 import {
   AccountStatus,
+  JobStatus,
   NotificationType,
   getPrismaClient,
   type Notification,
@@ -231,10 +232,7 @@ export async function dispatchNewMessageNotifications(params: {
   }
 }
 
-export async function listNotifications(params: {
-  userId: string;
-  query: ListNotificationsQuery;
-}) {
+export async function listNotifications(params: { userId: string; query: ListNotificationsQuery }) {
   const prisma = getPrismaClient();
   const offset = (params.query.page - 1) * params.query.limit;
   const where = {
@@ -314,4 +312,81 @@ export async function markAllNotificationsRead(userId: string) {
     updatedCount: result.count,
     unreadCount: 0,
   };
+}
+
+export async function dispatchUpcomingDeadlineReminders(windowHours = 24): Promise<{
+  processedJobs: number;
+  notificationsSent: number;
+}> {
+  const prisma = getPrismaClient();
+  const now = new Date();
+  const cutoff = new Date(now.getTime() + windowHours * 60 * 60 * 1000);
+
+  const dueJobs = await prisma.jobAgreement.findMany({
+    where: {
+      jobStatus: {
+        in: [JobStatus.AWARDED, JobStatus.IN_PROGRESS, JobStatus.REVISION_REQUESTED],
+      },
+      deadlineReminderSentAt: null,
+      agreedDeadline: {
+        gt: now,
+        lte: cutoff,
+      },
+    },
+    select: {
+      id: true,
+      requesterId: true,
+      providerId: true,
+      agreedDeadline: true,
+      assignmentRequest: { select: { title: true } },
+    },
+    take: 100,
+  });
+
+  let processedJobs = 0;
+  let notificationsSent = 0;
+
+  for (const job of dueJobs) {
+    // Atomic claim prevents duplicate reminders across concurrent cron/scheduler runs
+    const claimed = await prisma.jobAgreement.updateMany({
+      where: { id: job.id, deadlineReminderSentAt: null },
+      data: { deadlineReminderSentAt: now },
+    });
+
+    if (claimed.count !== 1) {
+      continue;
+    }
+
+    processedJobs += 1;
+    const deadlineText = job.agreedDeadline.toLocaleString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+
+    const results = await Promise.allSettled([
+      createAndDispatchNotification({
+        userId: job.providerId,
+        type: NotificationType.DEADLINE_REMINDER,
+        title: "Upcoming job deadline (within 24h)",
+        body: `Reminder: "${job.assignmentRequest.title}" is due on ${deadlineText}.`,
+        actionUrl: `/jobs/${job.id}`,
+        entityType: "JOB_DEADLINE",
+        entityId: job.id,
+      }),
+      createAndDispatchNotification({
+        userId: job.requesterId,
+        type: NotificationType.DEADLINE_REMINDER,
+        title: "Job deadline approaching",
+        body: `"${job.assignmentRequest.title}" is due on ${deadlineText}.`,
+        actionUrl: `/jobs/${job.id}`,
+        entityType: "JOB_DEADLINE",
+        entityId: job.id,
+      }),
+    ]);
+
+    notificationsSent += results.filter((r) => r.status === "fulfilled").length;
+  }
+
+  return { processedJobs, notificationsSent };
 }

@@ -912,242 +912,249 @@ export async function acceptBid(params: { bidId: string; auth: AuthContext }) {
 
   try {
     const { acceptedBidId, agreementId, requestId, rejectedPendingBids } =
-      await prisma.$transaction(async (tx) => {
-        const initialBid = await tx.bid.findUnique({
-          where: { id: params.bidId },
-          select: { id: true, assignmentRequestId: true },
-        });
+      await prisma.$transaction(
+        async (tx) => {
+          const initialBid = await tx.bid.findUnique({
+            where: { id: params.bidId },
+            select: { id: true, assignmentRequestId: true },
+          });
 
-        if (!initialBid) {
-          throw new AppError(404, "BID_NOT_FOUND", "Bid not found");
-        }
+          if (!initialBid) {
+            throw new AppError(404, "BID_NOT_FOUND", "Bid not found");
+          }
 
-        const lockedRequests = await tx.$queryRaw<
-          Array<{
-            id: string;
-            status: AssignmentRequestStatus;
-            requesterId: string;
-            collegeId: string;
-            deadline: Date;
-            deletedAt: Date | null;
-          }>
-        >`
+          const lockedRequests = await tx.$queryRaw<
+            Array<{
+              id: string;
+              status: AssignmentRequestStatus;
+              requesterId: string;
+              collegeId: string;
+              deadline: Date;
+              deletedAt: Date | null;
+            }>
+          >`
         SELECT "id", "status", "requesterId", "collegeId", "deadline", "deletedAt"
         FROM "assignment_requests"
         WHERE "id" = ${initialBid.assignmentRequestId}
         FOR UPDATE
       `;
 
-        const reqRow = lockedRequests[0];
-        if (
-          !reqRow ||
-          reqRow.deletedAt !== null ||
-          reqRow.status === AssignmentRequestStatus.DELETED ||
-          !hasCollegeAccess(params.auth, reqRow.collegeId)
-        ) {
-          throw new AppError(404, "REQUEST_NOT_FOUND", "Assignment request not found");
-        }
+          const reqRow = lockedRequests[0];
+          if (
+            !reqRow ||
+            reqRow.deletedAt !== null ||
+            reqRow.status === AssignmentRequestStatus.DELETED ||
+            !hasCollegeAccess(params.auth, reqRow.collegeId)
+          ) {
+            throw new AppError(404, "REQUEST_NOT_FOUND", "Assignment request not found");
+          }
 
-        if (reqRow.requesterId !== params.auth.user.id) {
-          throw new AppError(
-            403,
-            "FORBIDDEN",
-            "Only the assignment request owner can accept a proposal",
-          );
-        }
+          if (reqRow.requesterId !== params.auth.user.id) {
+            throw new AppError(
+              403,
+              "FORBIDDEN",
+              "Only the assignment request owner can accept a proposal",
+            );
+          }
 
-        if (reqRow.status === AssignmentRequestStatus.AWARDED) {
-          throw new AppError(
-            409,
-            "REQUEST_ALREADY_AWARDED",
-            "This assignment request has already been awarded to another provider",
-          );
-        }
+          if (reqRow.status === AssignmentRequestStatus.AWARDED) {
+            throw new AppError(
+              409,
+              "REQUEST_ALREADY_AWARDED",
+              "This assignment request has already been awarded to another provider",
+            );
+          }
 
-        if (reqRow.status !== AssignmentRequestStatus.OPEN) {
-          throw new AppError(
-            409,
-            "REQUEST_NOT_OPEN",
-            "Only open assignment requests can accept bids",
-          );
-        }
+          if (reqRow.status !== AssignmentRequestStatus.OPEN) {
+            throw new AppError(
+              409,
+              "REQUEST_NOT_OPEN",
+              "Only open assignment requests can accept bids",
+            );
+          }
 
-        const lockedBids = await tx.$queryRaw<
-          Array<{
-            id: string;
-            assignmentRequestId: string;
-            providerId: string;
-            collegeId: string;
-            proposedPricePaise: number;
-            status: BidStatus;
-          }>
-        >`
+          const lockedBids = await tx.$queryRaw<
+            Array<{
+              id: string;
+              assignmentRequestId: string;
+              providerId: string;
+              collegeId: string;
+              proposedPricePaise: number;
+              status: BidStatus;
+            }>
+          >`
         SELECT "id", "assignmentRequestId", "providerId", "collegeId", "proposedPricePaise", "status"
         FROM "bids"
         WHERE "id" = ${params.bidId}
         FOR UPDATE
       `;
 
-        const bidRow = lockedBids[0];
-        if (
-          !bidRow ||
-          bidRow.assignmentRequestId !== reqRow.id ||
-          bidRow.collegeId !== reqRow.collegeId
-        ) {
-          throw new AppError(
-            404,
-            "BID_NOT_FOUND",
-            "Bid does not belong to this assignment request",
-          );
-        }
+          const bidRow = lockedBids[0];
+          if (
+            !bidRow ||
+            bidRow.assignmentRequestId !== reqRow.id ||
+            bidRow.collegeId !== reqRow.collegeId
+          ) {
+            throw new AppError(
+              404,
+              "BID_NOT_FOUND",
+              "Bid does not belong to this assignment request",
+            );
+          }
 
-        if (bidRow.status === BidStatus.WITHDRAWN) {
-          throw new AppError(409, "BID_WITHDRAWN", "Withdrawn bids cannot be accepted");
-        }
+          if (bidRow.status === BidStatus.WITHDRAWN) {
+            throw new AppError(409, "BID_WITHDRAWN", "Withdrawn bids cannot be accepted");
+          }
 
-        if (bidRow.status !== BidStatus.PENDING) {
-          throw new AppError(409, "BID_NOT_PENDING", "Only pending bids can be accepted");
-        }
+          if (bidRow.status !== BidStatus.PENDING) {
+            throw new AppError(409, "BID_NOT_PENDING", "Only pending bids can be accepted");
+          }
 
-        if (bidRow.providerId === reqRow.requesterId) {
-          throw new AppError(400, "INVALID_PROVIDER", "Requester cannot be the selected provider");
-        }
+          if (bidRow.providerId === reqRow.requesterId) {
+            throw new AppError(
+              400,
+              "INVALID_PROVIDER",
+              "Requester cannot be the selected provider",
+            );
+          }
 
-        const providerUser = await tx.user.findUnique({
-          where: { id: bidRow.providerId },
-          select: {
-            accountStatus: true,
-            emailVerifiedAt: true,
-            memberships: {
-              where: { collegeId: reqRow.collegeId },
-              select: { id: true },
+          const providerUser = await tx.user.findUnique({
+            where: { id: bidRow.providerId },
+            select: {
+              accountStatus: true,
+              emailVerifiedAt: true,
+              memberships: {
+                where: { collegeId: reqRow.collegeId },
+                select: { id: true },
+              },
             },
-          },
-        });
+          });
 
-        if (
-          !providerUser ||
-          providerUser.accountStatus !== AccountStatus.ACTIVE ||
-          !providerUser.emailVerifiedAt ||
-          providerUser.memberships.length === 0
-        ) {
-          throw new AppError(
-            409,
-            "PROVIDER_NOT_ELIGIBLE",
-            "The provider who submitted this bid is no longer eligible",
-          );
-        }
+          if (
+            !providerUser ||
+            providerUser.accountStatus !== AccountStatus.ACTIVE ||
+            !providerUser.emailVerifiedAt ||
+            providerUser.memberships.length === 0
+          ) {
+            throw new AppError(
+              409,
+              "PROVIDER_NOT_ELIGIBLE",
+              "The provider who submitted this bid is no longer eligible",
+            );
+          }
 
-        const now = new Date();
+          const now = new Date();
 
-        const acceptedUpdate = await tx.bid.updateMany({
-          where: {
-            id: bidRow.id,
-            assignmentRequestId: reqRow.id,
-            status: BidStatus.PENDING,
-          },
-          data: {
-            status: BidStatus.ACCEPTED,
-            acceptedAt: now,
-          },
-        });
+          const acceptedUpdate = await tx.bid.updateMany({
+            where: {
+              id: bidRow.id,
+              assignmentRequestId: reqRow.id,
+              status: BidStatus.PENDING,
+            },
+            data: {
+              status: BidStatus.ACCEPTED,
+              acceptedAt: now,
+            },
+          });
 
-        if (acceptedUpdate.count !== 1) {
-          throw new AppError(409, "BID_STATE_CONFLICT", "Bid could not be accepted concurrently");
-        }
+          if (acceptedUpdate.count !== 1) {
+            throw new AppError(409, "BID_STATE_CONFLICT", "Bid could not be accepted concurrently");
+          }
 
-        const rejectedPendingBids = await tx.bid.findMany({
-          where: {
-            assignmentRequestId: reqRow.id,
-            id: { not: bidRow.id },
-            status: BidStatus.PENDING,
-          },
-          select: {
-            id: true,
-            providerId: true,
-          },
-        });
+          const rejectedPendingBids = await tx.bid.findMany({
+            where: {
+              assignmentRequestId: reqRow.id,
+              id: { not: bidRow.id },
+              status: BidStatus.PENDING,
+            },
+            select: {
+              id: true,
+              providerId: true,
+            },
+          });
 
-        await tx.bid.updateMany({
-          where: {
-            assignmentRequestId: reqRow.id,
-            id: { not: bidRow.id },
-            status: BidStatus.PENDING,
-          },
-          data: {
-            status: BidStatus.REJECTED,
-            rejectedAt: now,
-          },
-        });
+          await tx.bid.updateMany({
+            where: {
+              assignmentRequestId: reqRow.id,
+              id: { not: bidRow.id },
+              status: BidStatus.PENDING,
+            },
+            data: {
+              status: BidStatus.REJECTED,
+              rejectedAt: now,
+            },
+          });
 
-        const requestUpdate = await tx.assignmentRequest.updateMany({
-          where: {
-            id: reqRow.id,
-            status: AssignmentRequestStatus.OPEN,
-            deletedAt: null,
-          },
-          data: {
-            status: AssignmentRequestStatus.AWARDED,
-            selectedProviderId: bidRow.providerId,
-            awardedAt: now,
-          },
-        });
+          const requestUpdate = await tx.assignmentRequest.updateMany({
+            where: {
+              id: reqRow.id,
+              status: AssignmentRequestStatus.OPEN,
+              deletedAt: null,
+            },
+            data: {
+              status: AssignmentRequestStatus.AWARDED,
+              selectedProviderId: bidRow.providerId,
+              awardedAt: now,
+            },
+          });
 
-        if (requestUpdate.count !== 1) {
-          throw new AppError(
-            409,
-            "REQUEST_ALREADY_AWARDED",
-            "This assignment request has already been awarded",
-          );
-        }
+          if (requestUpdate.count !== 1) {
+            throw new AppError(
+              409,
+              "REQUEST_ALREADY_AWARDED",
+              "This assignment request has already been awarded",
+            );
+          }
 
-        const agreement = await tx.jobAgreement.create({
-          data: {
-            assignmentRequestId: reqRow.id,
-            acceptedBidId: bidRow.id,
+          const agreement = await tx.jobAgreement.create({
+            data: {
+              assignmentRequestId: reqRow.id,
+              acceptedBidId: bidRow.id,
+              requesterId: reqRow.requesterId,
+              providerId: bidRow.providerId,
+              collegeId: reqRow.collegeId,
+              agreedPricePaise: bidRow.proposedPricePaise,
+              agreedDeadline: reqRow.deadline,
+              status: JobAgreementStatus.ACTIVE,
+              jobStatus: JobStatus.AWARDED,
+              lastActivityAt: now,
+            },
+            select: { id: true },
+          });
+
+          await tx.jobActivity.create({
+            data: {
+              jobId: agreement.id,
+              actorId: reqRow.requesterId,
+              type: JobActivityType.JOB_AWARDED,
+              message: "Provider selected and job agreement created",
+              metadata: {
+                acceptedBidId: bidRow.id,
+                providerId: bidRow.providerId,
+                agreedPricePaise: bidRow.proposedPricePaise,
+              },
+            },
+          });
+
+          await ensureJobConversationInTx(tx, {
+            jobId: agreement.id,
+            collegeId: reqRow.collegeId,
             requesterId: reqRow.requesterId,
             providerId: bidRow.providerId,
+          });
+
+          return {
+            acceptedBidId: bidRow.id,
+            agreementId: agreement.id,
+            requestId: reqRow.id,
             collegeId: reqRow.collegeId,
-            agreedPricePaise: bidRow.proposedPricePaise,
-            agreedDeadline: reqRow.deadline,
-            status: JobAgreementStatus.ACTIVE,
-            jobStatus: JobStatus.AWARDED,
-            lastActivityAt: now,
-          },
-          select: { id: true },
-        });
-
-        await tx.jobActivity.create({
-          data: {
-            jobId: agreement.id,
-            actorId: reqRow.requesterId,
-            type: JobActivityType.JOB_AWARDED,
-            message: "Provider selected and job agreement created",
-            metadata: {
-              acceptedBidId: bidRow.id,
-              providerId: bidRow.providerId,
-              agreedPricePaise: bidRow.proposedPricePaise,
-            },
-          },
-        });
-
-        await ensureJobConversationInTx(tx, {
-          jobId: agreement.id,
-          collegeId: reqRow.collegeId,
-          requesterId: reqRow.requesterId,
-          providerId: bidRow.providerId,
-        });
-
-        return {
-          acceptedBidId: bidRow.id,
-          agreementId: agreement.id,
-          requestId: reqRow.id,
-          collegeId: reqRow.collegeId,
-          requesterId: reqRow.requesterId,
-          providerId: bidRow.providerId,
-          rejectedPendingBids,
-        };
-      });
+            requesterId: reqRow.requesterId,
+            providerId: bidRow.providerId,
+            rejectedPendingBids,
+          };
+        },
+        { timeout: 20_000 },
+      );
 
     const acceptedBid = await prisma.bid.findUniqueOrThrow({
       where: { id: acceptedBidId },

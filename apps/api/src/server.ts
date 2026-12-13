@@ -2,6 +2,7 @@ import http from "node:http";
 import { disconnectDatabase } from "@campus-os/database";
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
+import { dispatchUpcomingDeadlineReminders } from "./modules/notifications/notifications.service.js";
 import { closeSocketServer, initSocketServer } from "./realtime/socket.js";
 import { logger } from "./utils/logger.js";
 
@@ -18,6 +19,10 @@ async function shutdown(signal: string): Promise<void> {
   isShuttingDown = true;
 
   logger.info(`Received ${signal}. Starting graceful shutdown...`);
+  if (deadlineReminderTimer) {
+    clearInterval(deadlineReminderTimer);
+    deadlineReminderTimer = null;
+  }
 
   const forceExitTimer = setTimeout(() => {
     logger.error("Graceful shutdown timed out. Forcing exit.");
@@ -68,9 +73,26 @@ process.on("uncaughtException", (error) => {
   void shutdown("uncaughtException");
 });
 
+let deadlineReminderTimer: NodeJS.Timeout | null = null;
+
 server.listen(env.port, () => {
   logger.info("CampusOS API server listening", {
     port: env.port,
     environment: env.nodeEnv,
+    paymentMode: env.paymentMode,
   });
+
+  if (env.nodeEnv !== "test") {
+    deadlineReminderTimer = setInterval(
+      () => {
+        void dispatchUpcomingDeadlineReminders(24).catch((error) => {
+          logger.warn("Deadline reminder sweep failed", {
+            message: error instanceof Error ? error.message : "Unknown error",
+          });
+        });
+      },
+      15 * 60 * 1000,
+    );
+    deadlineReminderTimer.unref();
+  }
 });

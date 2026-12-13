@@ -18,6 +18,7 @@ import {
 } from "cashfree-pg";
 import { env } from "../../config/env.js";
 import { AppError } from "../../middleware/errorHandler.js";
+import { mockPaymentGateway } from "./mock.gateway.js";
 
 export type SandboxSettlementSimStatus = "INITIATED" | "SUCCESS" | "FAILED";
 
@@ -386,15 +387,18 @@ class CashfreeSandboxGateway implements CashfreeGateway {
 }
 
 const defaultGateway = new CashfreeSandboxGateway();
-let activeGateway: CashfreeGateway = defaultGateway;
+let testGatewayOverride: CashfreeGateway | null = null;
 
 export function getCashfreeGateway(): CashfreeGateway {
-  return activeGateway;
+  if (testGatewayOverride) {
+    return testGatewayOverride;
+  }
+  return env.paymentMode === "mock" ? mockPaymentGateway : defaultGateway;
 }
 
 /**
  * Allows automated tests to swap in a mock Cashfree Sandbox gateway cleanly.
  */
 export function setCashfreeGatewayForTesting(gateway: CashfreeGateway | null): void {
-  activeGateway = gateway ?? defaultGateway;
+  testGatewayOverride = gateway;
 }

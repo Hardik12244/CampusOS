@@ -2,9 +2,11 @@ import {
   AssignmentRequestStatus,
   CancellationRequestStatus,
   CollegeRole,
+  DisputeStatus,
   JobActivityType,
   JobStatus,
   NotificationType,
+  PaymentStatus,
   PlatformRole,
   Prisma,
   getPrismaClient,
@@ -21,6 +23,7 @@ import {
 import type { UploadedFileInput } from "../assignments/assignments.service.js";
 import { postJobSystemMessage } from "../messaging/messaging.service.js";
 import { createAndDispatchNotification } from "../notifications/notifications.service.js";
+import { syncJobPaymentState } from "../payments/paymentState.js";
 import type {
   CreateJobReviewInput,
   InitiateCancellationInput,
@@ -52,6 +55,7 @@ const JOB_SUMMARY_SELECT = {
   agreedDeadline: true,
   status: true,
   jobStatus: true,
+  paymentState: true,
   startedAt: true,
   submittedAt: true,
   completedAt: true,
@@ -282,6 +286,7 @@ function serializeJobSummary(row: JobSummaryRow, currentUserId: string) {
     agreedPricePaise: row.agreedPricePaise,
     agreedDeadline: row.agreedDeadline,
     jobStatus: row.jobStatus,
+    paymentState: row.paymentState,
     startedAt: row.startedAt,
     submittedAt: row.submittedAt,
     completedAt: row.completedAt,
@@ -617,6 +622,8 @@ export async function startWork(params: { jobId: string; auth: AuthContext }) {
         message: "Provider started working on the assignment",
       },
     });
+
+    await syncJobPaymentState(tx, job.id);
   });
 
   const refreshed = await prisma.jobAgreement.findUniqueOrThrow({
@@ -762,6 +769,8 @@ export async function submitDeliverable(params: {
             },
           },
         });
+
+        await syncJobPaymentState(tx, job.id);
 
         return submission.id;
       },
@@ -960,6 +969,8 @@ export async function requestRevision(params: {
       },
     });
 
+    await syncJobPaymentState(tx, job.id);
+
     return latestSubmission.id;
   });
 
@@ -1033,6 +1044,41 @@ export async function approveFinalDelivery(params: { jobId: string; auth: AuthCo
       );
     }
 
+    const activeDispute = await tx.dispute.findFirst({
+      where: {
+        jobId: job.id,
+        status: { in: [DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW] },
+      },
+      select: { id: true },
+    });
+    if (activeDispute) {
+      throw new AppError(
+        409,
+        "JOB_DISPUTED",
+        "Final delivery cannot be approved while an active dispute is open on this job",
+      );
+    }
+
+    const jobOrders = await tx.jobPaymentOrder.findMany({
+      where: { jobId: job.id },
+      select: { id: true, status: true },
+    });
+    if (jobOrders.length > 0) {
+      const hasVerifiedPaidOrder = jobOrders.some(
+        (order) =>
+          order.status === PaymentStatus.PAID ||
+          order.status === PaymentStatus.PARTIALLY_REFUNDED ||
+          order.status === PaymentStatus.REFUNDED,
+      );
+      if (!hasVerifiedPaidOrder) {
+        throw new AppError(
+          409,
+          "PAYMENT_VERIFICATION_REQUIRED",
+          "Client payment must be verified as PAID before approving final delivery",
+        );
+      }
+    }
+
     const latestSubmission = await tx.jobSubmission.findFirst({
       where: { jobId: job.id },
       orderBy: { versionNumber: "desc" },
@@ -1070,6 +1116,8 @@ export async function approveFinalDelivery(params: { jobId: string; auth: AuthCo
         },
       },
     });
+
+    await syncJobPaymentState(tx, job.id);
   });
 
   const jobRow = await prisma.jobAgreement.findUniqueOrThrow({
@@ -1325,6 +1373,8 @@ export async function acceptCancellation(params: {
         },
       },
     });
+
+    await syncJobPaymentState(tx, job.id);
   });
 
   const [cancellationRow, jobRow] = await Promise.all([

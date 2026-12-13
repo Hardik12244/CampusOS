@@ -9,6 +9,8 @@ import {
   getMyPayoutAccountController,
   getSandboxEasySplitStatusController,
   getSandboxStatusController,
+  simulateMockOrderActionController,
+  simulateMockVendorStatusController,
   simulateVendorSettlementController,
   syncMyPayoutAccountController,
   syncOrderRefundController,
@@ -41,3 +43,5 @@ paymentsRouter.post("/orders/:orderId/sync-split", syncOrderSplitStatusControlle
 paymentsRouter.post("/orders/:orderId/simulate-settlement", simulateVendorSettlementController);
 paymentsRouter.post("/orders/:orderId/refunds", createOrderRefundController);
 paymentsRouter.post("/orders/:orderId/refunds/:refundId/sync", syncOrderRefundController);
+paymentsRouter.post("/mock/vendor/simulate", simulateMockVendorStatusController);
+paymentsRouter.post("/mock/orders/:orderId/simulate", simulateMockOrderActionController);
