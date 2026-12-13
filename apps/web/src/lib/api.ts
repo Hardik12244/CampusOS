@@ -682,6 +682,178 @@ export function getMessageAttachmentUrl(attachmentId: string): string {
   return `${publicEnv.NEXT_PUBLIC_API_URL}/api/messages/attachments/${attachmentId}`;
 }
 
+export type PaymentStatus =
+  | "CREATED"
+  | "PENDING"
+  | "PAID"
+  | "FAILED"
+  | "CANCELLED"
+  | "EXPIRED"
+  | "PARTIALLY_REFUNDED"
+  | "REFUNDED";
+
+export type VendorAccountType = "UPI" | "BANK";
+export type VendorStatus = "PENDING" | "ACTIVE" | "ACTION_REQUIRED" | "BLOCKED";
+export type SplitOrderStatus =
+  | "NOT_REQUESTED"
+  | "PENDING_SPLIT"
+  | "SPLIT_CREATED"
+  | "SETTLEMENT_INITIATED"
+  | "SETTLED"
+  | "FAILED"
+  | "REVERSED";
+export type RefundStatus = "PENDING" | "SUCCESS" | "FAILED" | "CANCELLED";
+
+export interface CashfreeSandboxInfo {
+  environment: "sandbox";
+  sandboxOnly: true;
+  baseUrl: string;
+  apiVersion: string;
+  platformFeeBps: number;
+  configured: boolean;
+  limitations: string[];
+}
+
+export interface MakerPayoutAccountItem {
+  id: string;
+  userId: string;
+  cashfreeVendorId: string;
+  accountType: VendorAccountType;
+  displayName: string;
+  email: string;
+  phone: string;
+  upiVpa: string | null;
+  bankAccountLast4: string | null;
+  bankIfsc: string | null;
+  accountHolderName: string;
+  scheduleOption: number;
+  status: VendorStatus;
+  isSandboxVendor: boolean;
+  lastSyncedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface JobSplitSettlementItem {
+  id: string;
+  paymentOrderId: string;
+  vendorId: string;
+  splitAmountPaise: number;
+  commissionAmountPaise: number;
+  splitMode: string;
+  settlementId: string | null;
+  utr: string | null;
+  settlementStatus: SplitOrderStatus;
+  settledAmountPaise: number | null;
+  serviceChargePaise: number | null;
+  serviceTaxPaise: number | null;
+  settlementEligibilityAt: string | null;
+  settlementInitiatedAt: string | null;
+  settledAt: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface JobRefundItem {
+  id: string;
+  paymentOrderId: string;
+  refundId: string;
+  cfRefundId: string | null;
+  amountPaise: number;
+  reason: string;
+  sandboxSimulationStatus: string | null;
+  status: RefundStatus;
+  refundArn: string | null;
+  initiatedById: string;
+  processedAt: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface JobPaymentOrderItem {
+  id: string;
+  jobId: string;
+  orderId: string;
+  cfOrderId: string | null;
+  cfPaymentId: string | null;
+  paymentSessionId: string | null;
+  payerId: string;
+  payeeId: string;
+  currency: string;
+  grossAmountPaise: number;
+  platformFeeBps: number;
+  platformFeePaise: number;
+  makerSharePaise: number;
+  refundedAmountPaise: number;
+  status: PaymentStatus;
+  splitStatus: SplitOrderStatus;
+  isSandbox: boolean;
+  paidAt: string | null;
+  expiresAt: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+  splitSettlement: JobSplitSettlementItem | null;
+  refunds: JobRefundItem[];
+}
+
+export interface JobPaymentOverviewResponse {
+  sandbox: CashfreeSandboxInfo;
+  job: {
+    id: string;
+    title: string;
+    jobStatus: JobStatus;
+    agreedPricePaise: number;
+    agreedDeadline: string;
+    requesterId: string;
+    providerId: string;
+    viewerRole: "REQUESTER" | "PROVIDER";
+  };
+  breakdown: {
+    grossAmountPaise: number;
+    platformFeeBps: number;
+    platformFeePaise: number;
+    makerSharePaise: number;
+  };
+  makerPayoutReady: boolean;
+  makerVendorStatus: VendorStatus | null;
+  activeOrder: JobPaymentOrderItem | null;
+  orders: JobPaymentOrderItem[];
+}
+
+export interface MakerEarningsResponse {
+  sandbox: CashfreeSandboxInfo;
+  payoutAccount: MakerPayoutAccountItem | null;
+  summary: {
+    paidOrdersCount: number;
+    grossEarnedPaise: number;
+    platformFeesPaise: number;
+    netMakerSharePaise: number;
+    settledPaise: number;
+    pendingSettlementPaise: number;
+    refundedPaise: number;
+  };
+  orders: Array<
+    JobPaymentOrderItem & {
+      job: {
+        id: string;
+        title: string;
+        jobStatus: JobStatus;
+        agreedPricePaise: number;
+        agreedDeadline: string;
+      };
+      payer: {
+        id: string;
+        fullName: string;
+        username: string;
+        profileImageUrl: string | null;
+      };
+    }
+  >;
+}
+
 export class ApiClientError extends Error {
   public readonly status: number;
   public readonly code: string;
@@ -712,7 +884,7 @@ interface ErrorPayload {
 export async function apiRequest<T>(
   path: string,
   options: {
-    method?: "GET" | "POST" | "PATCH" | "DELETE";
+    method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     body?: unknown;
     formData?: FormData;
     signal?: AbortSignal;

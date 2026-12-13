@@ -9,6 +9,7 @@ import { csrfProtection } from "./middleware/csrf.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { notFoundHandler } from "./middleware/notFound.js";
 import { requestLogger } from "./middleware/requestLogger.js";
+import { cashfreeWebhookController } from "./modules/payments/payments.controller.js";
 import { apiRouter } from "./routes/index.js";
 import { LOCAL_UPLOADS_ROOT } from "./services/storage/localStorage.adapter.js";
 
@@ -29,6 +30,16 @@ export function createApp(): Express {
       allowedHeaders: ["Content-Type", "X-CampusOS-Request", "X-CampusOS-College-Id"],
     }),
   );
+
+  // Mount Cashfree Sandbox webhook BEFORE express.json() & csrfProtection so
+  // cryptographic HMAC-SHA256 verification inspects the exact unmodified raw body.
+  app.post(
+    "/api/webhooks/cashfree",
+    express.raw({ type: "application/json", limit: "1mb" }),
+    requestLogger,
+    cashfreeWebhookController,
+  );
+
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());

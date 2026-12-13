@@ -10,6 +10,7 @@ import { collegesRouter } from "../modules/colleges/colleges.routes.js";
 import { jobsRouter } from "../modules/jobs/jobs.routes.js";
 import { messagingRouter } from "../modules/messaging/messaging.routes.js";
 import { notificationsRouter } from "../modules/notifications/notifications.routes.js";
+import { paymentsRouter } from "../modules/payments/payments.routes.js";
 import { profilesRouter } from "../modules/profiles/profiles.routes.js";
 import { healthRouter } from "./health.js";
 
@@ -32,3 +33,4 @@ apiRouter.use("/agreements", agreementsRouter);
 apiRouter.use("/jobs", jobsRouter);
 apiRouter.use("/messages", messagingRouter);
 apiRouter.use("/notifications", notificationsRouter);
+apiRouter.use("/payments", paymentsRouter);

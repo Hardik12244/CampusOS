@@ -13,6 +13,7 @@ import {
   Settings,
   ShieldCheck,
   User,
+  Wallet,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -156,6 +157,19 @@ export function Navbar() {
                   {unreadMessageCount > 99 ? "99+" : unreadMessageCount}
                 </span>
               )}
+            </Link>
+          )}
+
+          {auth && (
+            <Link
+              href="/earnings"
+              className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                pathname.startsWith("/earnings")
+                  ? "bg-[#C8F36A] text-[#171717]"
+                  : "text-[#57534E] hover:bg-[#F4F3EF] hover:text-[#171717]"
+              }`}
+            >
+              Earnings
             </Link>
           )}
 
@@ -321,135 +335,144 @@ export function Navbar() {
                   aria-haspopup="menu"
                   className="flex cursor-pointer items-center gap-2 rounded-full border border-[#E7E5E0] bg-[#FAFAF8] py-1 pl-1 pr-3 transition-colors hover:bg-[#F4F3EF]"
                 >
-                <Avatar name={fullName} imageUrl={auth.profile?.profileImageUrl} size="sm" />
-                <span className="hidden max-w-[120px] truncate text-xs font-medium text-[#171717] sm:inline">
-                  {fullName}
-                </span>
-                <ChevronDown className="h-3.5 w-3.5 text-[#57534E]" />
-              </button>
+                  <Avatar name={fullName} imageUrl={auth.profile?.profileImageUrl} size="sm" />
+                  <span className="hidden max-w-[120px] truncate text-xs font-medium text-[#171717] sm:inline">
+                    {fullName}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 text-[#57534E]" />
+                </button>
 
-              {menuOpen && (
-                <div
-                  role="menu"
-                  className="absolute right-0 mt-2 w-60 rounded-3xl border border-[#E7E5E0] bg-white p-2 shadow-xl"
-                >
-                  <div className="border-b border-[#F4F3EF] px-3 py-2.5">
-                    <p className="truncate text-sm font-semibold text-[#171717]">{fullName}</p>
-                    <p className="truncate text-xs text-[#78716C]">@{username}</p>
-                  </div>
+                {menuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-2 w-60 rounded-3xl border border-[#E7E5E0] bg-white p-2 shadow-xl"
+                  >
+                    <div className="border-b border-[#F4F3EF] px-3 py-2.5">
+                      <p className="truncate text-sm font-semibold text-[#171717]">{fullName}</p>
+                      <p className="truncate text-xs text-[#78716C]">@{username}</p>
+                    </div>
 
-                  <div className="mt-1.5 space-y-0.5">
-                    <Link
-                      href="/assignments"
-                      role="menuitem"
-                      className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF] sm:hidden"
-                    >
-                      <BriefcaseBusiness className="h-4 w-4 text-[#57534E]" />
-                      Assignment Marketplace
-                    </Link>
-
-                    <Link
-                      href="/my-requests"
-                      role="menuitem"
-                      className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF] sm:hidden"
-                    >
-                      <ClipboardList className="h-4 w-4 text-[#57534E]" />
-                      My Requests
-                    </Link>
-
-                    <Link
-                      href="/my-bids"
-                      role="menuitem"
-                      className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF] sm:hidden"
-                    >
-                      <Gavel className="h-4 w-4 text-[#57534E]" />
-                      My Bids & Agreements
-                    </Link>
-
-                    <Link
-                      href="/my-jobs"
-                      role="menuitem"
-                      className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF] sm:hidden"
-                    >
-                      <FolderKanban className="h-4 w-4 text-[#57534E]" />
-                      My Jobs
-                    </Link>
-
-                    <Link
-                      href="/messages"
-                      role="menuitem"
-                      className="flex items-center justify-between rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF] sm:hidden"
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <MessageSquare className="h-4 w-4 text-[#57534E]" />
-                        Messages
-                      </span>
-                      {unreadMessageCount > 0 && (
-                        <span className="rounded-full bg-[#171717] px-2 py-0.5 text-[11px] font-semibold text-white">
-                          {unreadMessageCount}
-                        </span>
-                      )}
-                    </Link>
-
-                    <Link
-                      href="/notifications"
-                      role="menuitem"
-                      className="flex items-center justify-between rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF]"
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <Bell className="h-4 w-4 text-[#57534E]" />
-                        Notifications
-                      </span>
-                      {unreadNotificationCount > 0 && (
-                        <span className="rounded-full bg-[#C8F36A] px-2 py-0.5 text-[11px] font-semibold text-[#171717]">
-                          {unreadNotificationCount}
-                        </span>
-                      )}
-                    </Link>
-
-                    {username && (
+                    <div className="mt-1.5 space-y-0.5">
                       <Link
-                        href={`/profile/${username}`}
+                        href="/assignments"
+                        role="menuitem"
+                        className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF] sm:hidden"
+                      >
+                        <BriefcaseBusiness className="h-4 w-4 text-[#57534E]" />
+                        Assignment Marketplace
+                      </Link>
+
+                      <Link
+                        href="/my-requests"
+                        role="menuitem"
+                        className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF] sm:hidden"
+                      >
+                        <ClipboardList className="h-4 w-4 text-[#57534E]" />
+                        My Requests
+                      </Link>
+
+                      <Link
+                        href="/my-bids"
+                        role="menuitem"
+                        className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF] sm:hidden"
+                      >
+                        <Gavel className="h-4 w-4 text-[#57534E]" />
+                        My Bids & Agreements
+                      </Link>
+
+                      <Link
+                        href="/my-jobs"
+                        role="menuitem"
+                        className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF] sm:hidden"
+                      >
+                        <FolderKanban className="h-4 w-4 text-[#57534E]" />
+                        My Jobs
+                      </Link>
+
+                      <Link
+                        href="/messages"
+                        role="menuitem"
+                        className="flex items-center justify-between rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF] sm:hidden"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <MessageSquare className="h-4 w-4 text-[#57534E]" />
+                          Messages
+                        </span>
+                        {unreadMessageCount > 0 && (
+                          <span className="rounded-full bg-[#171717] px-2 py-0.5 text-[11px] font-semibold text-white">
+                            {unreadMessageCount}
+                          </span>
+                        )}
+                      </Link>
+
+                      <Link
+                        href="/notifications"
+                        role="menuitem"
+                        className="flex items-center justify-between rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF]"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Bell className="h-4 w-4 text-[#57534E]" />
+                          Notifications
+                        </span>
+                        {unreadNotificationCount > 0 && (
+                          <span className="rounded-full bg-[#C8F36A] px-2 py-0.5 text-[11px] font-semibold text-[#171717]">
+                            {unreadNotificationCount}
+                          </span>
+                        )}
+                      </Link>
+
+                      <Link
+                        href="/earnings"
                         role="menuitem"
                         className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF]"
                       >
-                        <User className="h-4 w-4 text-[#57534E]" />
-                        Public profile
+                        <Wallet className="h-4 w-4 text-[#57534E]" />
+                        Earnings & Payouts
                       </Link>
-                    )}
 
-                    <Link
-                      href="/settings/profile"
-                      role="menuitem"
-                      className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF]"
-                    >
-                      <Settings className="h-4 w-4 text-[#57534E]" />
-                      Edit profile
-                    </Link>
+                      {username && (
+                        <Link
+                          href={`/profile/${username}`}
+                          role="menuitem"
+                          className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF]"
+                        >
+                          <User className="h-4 w-4 text-[#57534E]" />
+                          Public profile
+                        </Link>
+                      )}
 
-                    <Link
-                      href="/settings/account"
-                      role="menuitem"
-                      className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF]"
-                    >
-                      <ShieldCheck className="h-4 w-4 text-[#57534E]" />
-                      Account & security
-                    </Link>
+                      <Link
+                        href="/settings/profile"
+                        role="menuitem"
+                        className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF]"
+                      >
+                        <Settings className="h-4 w-4 text-[#57534E]" />
+                        Edit profile
+                      </Link>
+
+                      <Link
+                        href="/settings/account"
+                        role="menuitem"
+                        className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF]"
+                      >
+                        <ShieldCheck className="h-4 w-4 text-[#57534E]" />
+                        Account & security
+                      </Link>
+                    </div>
+
+                    <div className="mt-1.5 border-t border-[#F4F3EF] pt-1.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void logout()}
+                        className="flex w-full cursor-pointer items-center gap-2.5 rounded-2xl px-3 py-2 text-sm font-medium text-[#991B1B] transition-colors hover:bg-[#FFF1F1]"
+                      >
+                        <LogOut className="h-4 w-4" />
+                        Log out
+                      </button>
+                    </div>
                   </div>
-
-                  <div className="mt-1.5 border-t border-[#F4F3EF] pt-1.5">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => void logout()}
-                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-2xl px-3 py-2 text-sm font-medium text-[#991B1B] transition-colors hover:bg-[#FFF1F1]"
-                    >
-                      <LogOut className="h-4 w-4" />
-                      Log out
-                    </button>
-                  </div>
-                </div>
-              )}
+                )}
               </div>
             </div>
           )}

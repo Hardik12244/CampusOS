@@ -132,6 +132,49 @@ enum NotificationType {
   CANCELLATION_REJECTED
   REVIEW_RECEIVED
   SYSTEM_ANNOUNCEMENT
+  PAYMENT_CONFIRMED
+  SETTLEMENT_UPDATED
+  REFUND_UPDATED
+}
+
+enum PaymentStatus {
+  CREATED
+  PENDING
+  PAID
+  FAILED
+  CANCELLED
+  EXPIRED
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+enum VendorAccountType {
+  UPI
+  BANK
+}
+
+enum VendorStatus {
+  PENDING
+  ACTIVE
+  ACTION_REQUIRED
+  BLOCKED
+}
+
+enum SplitOrderStatus {
+  NOT_REQUESTED
+  PENDING_SPLIT
+  SPLIT_CREATED
+  SETTLEMENT_INITIATED
+  SETTLED
+  FAILED
+  REVERSED
+}
+
+enum RefundStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  CANCELLED
 }
 
 model User {
@@ -171,6 +214,10 @@ model User {
   membershipReportsFiled  CollegeMembershipReport[] @relation("FiledMembershipReports")
   membershipReportsAgainst CollegeMembershipReport[] @relation("ReportedMembershipUsers")
   resolvedMembershipReports CollegeMembershipReport[] @relation("ResolvedMembershipReports")
+  payoutAccount           MakerPayoutAccount?
+  paymentsMade            JobPaymentOrder[]        @relation("PaymentsMade")
+  paymentsReceived        JobPaymentOrder[]        @relation("PaymentsReceived")
+  refundsInitiated        JobRefund[]              @relation("RefundsInitiated")
 
   @@index([accountStatus])
   @@map("users")
@@ -463,6 +510,7 @@ model JobAgreement {
   activities           JobActivity[]
   reviews              JobReview[]
   conversation         Conversation?
+  paymentOrders        JobPaymentOrder[]
 
   @@index([requesterId, status, createdAt])
   @@index([providerId, status, createdAt])
@@ -660,4 +708,136 @@ model Notification {
   @@index([userId, isRead, createdAt])
   @@index([userId, createdAt])
   @@map("notifications")
+}
+
+model MakerPayoutAccount {
+  id                String            @id @default(cuid())
+  userId            String            @unique
+  cashfreeVendorId  String            @unique
+  accountType       VendorAccountType
+  displayName       String
+  email             String
+  phone             String
+  upiVpa            String?
+  bankAccountLast4  String?
+  bankIfsc          String?
+  accountHolderName String
+  scheduleOption    Int               @default(1)
+  status            VendorStatus      @default(PENDING)
+  isSandboxVendor   Boolean           @default(true)
+  lastSyncedAt      DateTime?
+  rawResponse       Json?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("maker_payout_accounts")
+}
+
+model JobPaymentOrder {
+  id                  String           @id @default(cuid())
+  jobId               String
+  orderId             String           @unique
+  cfOrderId           String?          @unique
+  cfPaymentId         String?
+  paymentSessionId    String?
+  payerId             String
+  payeeId             String
+  currency            String           @default("INR")
+  grossAmountPaise    Int
+  platformFeeBps      Int
+  platformFeePaise    Int
+  makerSharePaise     Int
+  refundedAmountPaise Int              @default(0)
+  status              PaymentStatus    @default(CREATED)
+  splitStatus         SplitOrderStatus @default(NOT_REQUESTED)
+  isSandbox           Boolean          @default(true)
+  paidAt              DateTime?
+  expiresAt           DateTime?
+  failureReason       String?
+  rawLastResponse     Json?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  job             JobAgreement        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  payer           User                @relation("PaymentsMade", fields: [payerId], references: [id], onDelete: Cascade)
+  payee           User                @relation("PaymentsReceived", fields: [payeeId], references: [id], onDelete: Cascade)
+  splitSettlement JobSplitSettlement?
+  refunds         JobRefund[]
+
+  @@index([jobId, status])
+  @@index([payerId, createdAt])
+  @@index([payeeId, status, createdAt])
+  @@map("job_payment_orders")
+}
+
+model JobSplitSettlement {
+  id                      String           @id @default(cuid())
+  paymentOrderId          String           @unique
+  vendorId                String
+  splitAmountPaise        Int
+  commissionAmountPaise   Int
+  splitMode               String           @default("AFTER_PAYMENT")
+  settlementId            String?
+  utr                     String?
+  settlementStatus        SplitOrderStatus @default(PENDING_SPLIT)
+  settledAmountPaise      Int?
+  serviceChargePaise      Int?
+  serviceTaxPaise         Int?
+  settlementEligibilityAt DateTime?
+  settlementInitiatedAt   DateTime?
+  settledAt               DateTime?
+  failureReason           String?
+  rawLastPayload          Json?
+  createdAt               DateTime         @default(now())
+  updatedAt               DateTime         @updatedAt
+
+  paymentOrder JobPaymentOrder @relation(fields: [paymentOrderId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId, settlementStatus])
+  @@index([settlementId])
+  @@map("job_split_settlements")
+}
+
+model JobRefund {
+  id                      String       @id @default(cuid())
+  paymentOrderId          String
+  refundId                String       @unique
+  cfRefundId              String?      @unique
+  amountPaise             Int
+  reason                  String
+  sandboxSimulationStatus String?
+  status                  RefundStatus @default(PENDING)
+  refundArn               String?
+  initiatedById           String
+  processedAt             DateTime?
+  failureReason           String?
+  rawLastPayload          Json?
+  createdAt               DateTime     @default(now())
+  updatedAt               DateTime     @updatedAt
+
+  paymentOrder JobPaymentOrder @relation(fields: [paymentOrderId], references: [id], onDelete: Cascade)
+  initiatedBy  User            @relation("RefundsInitiated", fields: [initiatedById], references: [id], onDelete: Cascade)
+
+  @@index([paymentOrderId, status])
+  @@map("job_refunds")
+}
+
+model CashfreeWebhookEvent {
+  id                String    @id @default(cuid())
+  eventKey          String    @unique
+  eventType         String
+  orderId           String?
+  vendorId          String?
+  signatureVerified Boolean
+  processedAt       DateTime?
+  processingError   String?
+  payload           Json
+  createdAt         DateTime  @default(now())
+
+  @@index([eventType, createdAt])
+  @@index([orderId])
+  @@map("cashfree_webhook_events")
 }

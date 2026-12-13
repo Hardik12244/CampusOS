@@ -92,6 +92,17 @@ const envSchema = z
     S3_ACCESS_KEY_ID: optionalString,
     S3_SECRET_ACCESS_KEY: optionalString,
     S3_PUBLIC_BASE_URL: optionalString,
+
+    // Cashfree Payments & Easy Split (SANDBOX ONLY — production/live credentials forbidden)
+    CASHFREE_ENV: z.literal("sandbox").default("sandbox"),
+    CASHFREE_SANDBOX_BASE_URL: z
+      .literal("https://sandbox.cashfree.com/pg")
+      .default("https://sandbox.cashfree.com/pg"),
+    CASHFREE_API_VERSION: z.string().trim().min(1).default("2025-01-01"),
+    CASHFREE_CLIENT_ID: optionalString,
+    CASHFREE_CLIENT_SECRET: optionalString,
+    CASHFREE_WEBHOOK_SECRET: optionalString,
+    CASHFREE_PLATFORM_FEE_BPS: z.coerce.number().int().min(0).max(3000).default(500),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === "production" && data.EMAIL_PROVIDER !== "resend") {
@@ -137,6 +148,17 @@ const envSchema = z
         code: "custom",
         path: [data.GOOGLE_CLIENT_ID ? "GOOGLE_CLIENT_SECRET" : "GOOGLE_CLIENT_ID"],
         message: "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must both be provided together",
+      });
+    }
+
+    if (
+      (data.CASHFREE_CLIENT_ID && !data.CASHFREE_CLIENT_SECRET) ||
+      (!data.CASHFREE_CLIENT_ID && data.CASHFREE_CLIENT_SECRET)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: [data.CASHFREE_CLIENT_ID ? "CASHFREE_CLIENT_SECRET" : "CASHFREE_CLIENT_ID"],
+        message: "CASHFREE_CLIENT_ID and CASHFREE_CLIENT_SECRET must both be provided together",
       });
     }
 
@@ -204,5 +226,16 @@ export const env = {
     accessKeyId: parsed.data.S3_ACCESS_KEY_ID ?? "",
     secretAccessKey: parsed.data.S3_SECRET_ACCESS_KEY ?? "",
     publicBaseUrl: (parsed.data.S3_PUBLIC_BASE_URL ?? "").replace(/\/$/, ""),
+  },
+  cashfree: {
+    environment: "sandbox" as const,
+    baseUrl: parsed.data.CASHFREE_SANDBOX_BASE_URL,
+    apiVersion: parsed.data.CASHFREE_API_VERSION,
+    clientId: parsed.data.CASHFREE_CLIENT_ID || undefined,
+    clientSecret: parsed.data.CASHFREE_CLIENT_SECRET || undefined,
+    webhookSecret:
+      parsed.data.CASHFREE_WEBHOOK_SECRET || parsed.data.CASHFREE_CLIENT_SECRET || undefined,
+    platformFeeBps: parsed.data.CASHFREE_PLATFORM_FEE_BPS,
+    enabled: Boolean(parsed.data.CASHFREE_CLIENT_ID && parsed.data.CASHFREE_CLIENT_SECRET),
   },
 } as const;

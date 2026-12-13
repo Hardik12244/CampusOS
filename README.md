@@ -65,6 +65,7 @@ Set `DATABASE_URL` in `.env` (pointing to your Neon PostgreSQL branch or local D
 - **Local Development Email:** `EMAIL_PROVIDER=development` prints 6-digit OTP codes (`[DEV OTP] Email: <email> | OTP: <otp> | Expires in: <N> minutes`) and password reset URLs directly to the API server console (never returning OTPs in API responses or browser logs). For production (`NODE_ENV=production`), `EMAIL_PROVIDER=resend` and `RESEND_API_KEY` are required at startup.
 - **Local Development Storage:** `STORAGE_PROVIDER=local` stores validated JPEG/PNG/WebP avatars in `apps/api/uploads/avatars` (served at `/uploads/avatars/...`) and private assignment attachments in `apps/api/uploads/assignments` (served exclusively through access-controlled API endpoints, never via static URLs). For production, configure `STORAGE_PROVIDER=s3`.
 - **Attachment Limits:** `ATTACHMENT_MAX_BYTES` (default `5242880`, 5 MB) and `ATTACHMENT_MAX_COUNT` (default `5`) control assignment reference file uploads (PDF, JPEG, PNG, WebP).
+- **Cashfree Sandbox Payments & Easy Split:** Configured strictly for Sandbox (`CASHFREE_ENV=sandbox`, `CASHFREE_SANDBOX_BASE_URL=https://sandbox.cashfree.com/pg`, `CASHFREE_PLATFORM_FEE_BPS=500`). Supply optional `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, and `CASHFREE_WEBHOOK_SECRET` in `.env` for live Sandbox tests. See the [Cashfree Sandbox Guide](docs/development/CASHFREE_SANDBOX.md).
 
 ### 3. Apply Migrations & Seed Initial College
 
@@ -113,3 +114,4 @@ pnpm dev
 - [Architecture Overview](docs/architecture/overview.md)
 - [Contributing Guide](docs/development/CONTRIBUTING.md)
 - [Deployment Guide](docs/development/DEPLOYMENT.md)
+- [Cashfree Sandbox Payments Guide](docs/development/CASHFREE_SANDBOX.md)

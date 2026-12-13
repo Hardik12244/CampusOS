@@ -7,6 +7,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  CreditCard,
   Download,
   ExternalLink,
   FileText,
@@ -441,16 +442,25 @@ export function JobWorkspaceClient({
             <h1 className="text-2xl font-semibold tracking-tight text-[#171717] sm:text-3xl">
               {job.assignmentRequest.title}
             </h1>
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              loading={openingChat}
-              onClick={() => void handleOpenJobChat()}
-            >
-              <MessageSquare className="h-4 w-4" />
-              Open Job Chat
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={`/jobs/${job.id}/pay`}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#171717] bg-[#C8F36A] px-3.5 text-xs font-semibold text-[#171717] transition-colors hover:bg-[#bce85d]"
+              >
+                <CreditCard className="h-3.5 w-3.5" />
+                {isRequester ? "Pay & Easy Split (Sandbox)" : "Payment & Split Status"}
+              </Link>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                loading={openingChat}
+                onClick={() => void handleOpenJobChat()}
+              >
+                <MessageSquare className="h-4 w-4" />
+                Open Job Chat
+              </Button>
+            </div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-3">
