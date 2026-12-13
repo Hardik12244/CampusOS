@@ -1,67 +1,76 @@
-# Cashfree Payments & Easy Split (Sandbox Only)
+# CampusOS Payment Modes, Demo Simulation & Cashfree Easy Split Guide
 
-CampusOS integrates Cashfree Payment Gateway and Easy Split **strictly in Sandbox mode** (`CASHFREE_ENV=sandbox`, `https://sandbox.cashfree.com/pg`). Production/live endpoints and live credentials are intentionally blocked in backend environment validation (`apps/api/src/config/env.ts`).
+CampusOS separates payment execution into **three strictly guarded modes**:
 
----
-
-## Important Production & Compliance Caveats
-
-> [!WARNING]
-> **Do not treat Sandbox tests or settlement simulations as proof of production marketplace approval.**
->
-> 1. **Marketplace & Easy Split Onboarding:** Enabling Easy Split via Cashfree's Sandbox simulation endpoint (`POST /pg/simulate/easy-split/enable`) does **not** guarantee Cashfree will approve CampusOS for live marketplace onboarding, split payouts, or KYC tier limits in production.
-> 2. **Hold-Until-Client-Approval / Escrow Workflow:** Sandbox settlement simulation (`POST /pg/simulate/settlement/vendor`) and Split-After-Payment (`PGOrderSplitAfterPayment`) verify our API state machine and webhook plumbing only. They do **not** establish that Cashfree will permit holding client funds in an escrow-like pool until student assignment approval in live operations, nor do they substitute for RBI Payment Aggregator / nodal settlement compliance review.
-> 3. **Scope Restrictions:** Live payments, maker deposits, and Buy & Sell transactions are explicitly disabled/excluded.
-
----
-
-## 1. Environment Variables (Backend Only)
-
-Keep all Cashfree secrets exclusively in backend environment variables (`.env` locally). Never expose `CASHFREE_CLIENT_SECRET` or `CASHFREE_WEBHOOK_SECRET` with `NEXT_PUBLIC_`.
-
-| Variable                    | Value / Example                   | Required                         | Notes                                                                                  |
-| --------------------------- | --------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------- |
-| `CASHFREE_ENV`              | `sandbox`                         | Yes (default `sandbox`)          | Locked to literal `"sandbox"`.                                                         |
-| `CASHFREE_SANDBOX_BASE_URL` | `https://sandbox.cashfree.com/pg` | Yes (default set)                | Locked to Cashfree Sandbox base URL.                                                   |
-| `CASHFREE_API_VERSION`      | `2025-01-01`                      | Yes (default `2025-01-01`)       | `x-api-version` header sent to Cashfree.                                               |
-| `CASHFREE_CLIENT_ID`        | `TEST...`                         | For live Sandbox calls           | Cashfree Sandbox App ID (`Merchant Dashboard -> Developers -> API Keys` in Test mode). |
-| `CASHFREE_CLIENT_SECRET`    | `cfsk_ma_test_...`                | Paired with `CASHFREE_CLIENT_ID` | Cashfree Sandbox Secret Key.                                                           |
-| `CASHFREE_WEBHOOK_SECRET`   | Optional override                 | Optional                         | Defaults to `CASHFREE_CLIENT_SECRET` if omitted. Used for HMAC-SHA256 verification.    |
-| `CASHFREE_PLATFORM_FEE_BPS` | `500`                             | Yes (default `500`)              | Platform fee in basis points (`500` = 5.00%). All money math uses integer paise.       |
-
-When `CASHFREE_CLIENT_ID` and `CASHFREE_CLIENT_SECRET` are omitted, the backend starts cleanly and `GET /api/payments/sandbox/status` reports Sandbox credentials as unconfigured without failing unrelated endpoints.
+1. **Local Mock / Demo Mode (`PAYMENT_MODE=mock`) — Default in local development & tests:**
+   - Zero outbound calls to Cashfree; runs deterministically against PostgreSQL (`paymentMode = MOCK`, `provider = MOCK`).
+   - Supports full simulation of vendor onboarding outcomes (`ACTIVE`, `PENDING`, `ACTION_REQUIRED`, `BLOCKED`), checkout outcomes (`PAYMENT_SUCCESS`, `PAYMENT_PENDING`, `PAYMENT_FAILED`), split settlements (`SETTLEMENT_INITIATED`, `SETTLEMENT_SUCCESS`, `SETTLEMENT_FAILED`), and refunds (`REFUND_INITIATED`, `REFUND_SUCCESS`, `REFUND_FAILED`).
+   - Automatically **blocked at backend startup** if `NODE_ENV=production` (`env.ts` validation error) and **blocked on any `CASHFREE_SANDBOX` order**.
+2. **Cashfree Sandbox Mode (`PAYMENT_MODE=sandbox`, `CASHFREE_ENV=sandbox`):**
+   - Uses `cashfree-pg` (`CFEnvironment.SANDBOX`) and `https://sandbox.cashfree.com/pg` only.
+   - Requires `CASHFREE_CLIENT_ID` (`TEST...`) and `CASHFREE_CLIENT_SECRET` (`cfsk_ma_test_...`) in backend environment variables.
+   - Never mixes `CASHFREE_SANDBOX` payment orders or vendors with `MOCK` records.
+3. **Future Live Mode (`PAYMENT_MODE=live`) — Permanently Blocked in Current Build:**
+   - `PAYMENT_MODE=live` fails backend startup validation until CampusOS completes:
+     - Business & marketplace underwriting with Cashfree.
+     - Written Cashfree confirmation of Easy Split activation and settlement hold/release limits.
+     - Individual student vendor KYC tier eligibility verification.
+     - Compliance & RBI Payment Aggregator/escrow review.
+     - Secure production secret injection (`NODE_ENV=production`, HTTPS webhook verification).
 
 ---
 
-## 2. Obtaining Cashfree Sandbox Credentials & Enabling Easy Split
+## Cashfree Easy Split Capability Assessment
 
-1. Sign in to the Cashfree Merchant Dashboard and toggle **Test Mode (Sandbox)**.
-2. Go to **Developers -> API Keys** and generate your Sandbox `Client ID` (`TEST...`) and `Client Secret` (`cfsk_ma_test_...`).
-3. Put both values into `.env` at the repository root and restart `pnpm dev`.
-4. Ensure `API_PUBLIC_URL` uses HTTPS if you want `notify_url` attached on order creation (for local webhook testing, expose port `4000` via an HTTPS tunnel such as `ngrok http 4000` and set `API_PUBLIC_URL=https://<your-tunnel>.ngrok-free.app`).
-5. Sign in to CampusOS as a verified student and open `/earnings` (or `/jobs/<id>/pay`), then click **Enable Sandbox Easy Split** (which calls `POST /api/payments/sandbox/easy-split/enable` -> Cashfree `POST /pg/simulate/easy-split/enable`) and check status (`GET /api/payments/sandbox/easy-split/status`).
+| Capability                                                         | Status in Current Repo                                                                   | Verification & Limitations                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Sandbox credentials configured locally                             | **Unconfigured in `.env`**                                                               | `.env` currently has `CASHFREE_CLIENT_ID` / `CASHFREE_CLIENT_SECRET` unset; live HTTP calls against `sandbox.cashfree.com` cannot execute in this environment without credentials.                                                                           |
+| Vendor onboarding (`PGESCreateVendors` / `PGESUpdateVendors`)      | **Verified via SDK contract & mocked test gateway; live remote Sandbox UNVERIFIED here** | Payload uses `account_type: "Individual"`, `pan`, `upi` or `bank`, `schedule_option`. Individual student vendor approval/KYC rules depend on live Cashfree marketplace activation.                                                                           |
+| UPI & Bank vendor payout fields                                    | **Implemented & schema-validated**                                                       | Validates Indian mobile (`^[6-9]\d{9}$`), UPI VPA, 9–18 digit account number + IFSC (`bankAccountLast4` stored locally).                                                                                                                                     |
+| Order creation & hosted checkout (`PGCreateOrder` + `cashfree-js`) | **Implemented & SDK-tested (`mode: "sandbox"`)**                                         | `grossAmountPaise`, `platformFeePaise`, `makerSharePaise` stored in integer paise (`500` bps = 5% default). Live remote checkout page requires Sandbox credentials.                                                                                          |
+| Server-side verification & signed webhooks                         | **Verified end-to-end against real Express + HMAC-SHA256 + Neon DB**                     | `POST /api/webhooks/cashfree` checks `x-webhook-signature` + `x-webhook-timestamp` on unmodified raw JSON, tracks duplicates (`CashfreeWebhookEvent`), and ignores forged signatures (`401`).                                                                |
+| Split timing & hold-until-client-approval                          | **Implemented (`Split After Payment`) with explicit limitation**                         | Uses `PGOrderSplitAfterPayment` (`splitAtOrderCreation=false`) after payment verification; **Easy Split does NOT guarantee indefinite escrow** (Cashfree default split/settlement windows and deferred caps apply and require live activation/confirmation). |
+| Dispute settlement pause & resolution                              | **Verified in CampusOS backend/DB**                                                      | Raising a `Dispute` locks `JobAgreement.paymentState = DISPUTED` and blocks split/settlement endpoints (`409 JOB_DISPUTED`). Admin resolution updates DB/audit trail without falsely triggering real payouts.                                                |
+| Settlement reversal / post-settlement refunds                      | **Implemented with ledger warning; Cashfree recovery UNVERIFIED live**                   | Refunds check `grossAmountPaise - activeCommittedRefundPaise` under `FOR UPDATE` row lock; refunds after `SETTLED` require platform balance/recovery per Cashfree policy.                                                                                    |
 
 ---
 
-## 3. End-to-End Sandbox Test Walkthrough
+## Environment Variables (Backend Only)
 
-1. **Maker Payout Vendor Setup (`/earnings`):**
-   - As the job provider (maker), configure payout details (`PUT /api/payments/vendor`) with either:
-     - **UPI:** valid 10-digit Indian phone + UPI VPA (e.g. `testsuccess@gocash`), or
-     - **Bank:** valid 10-digit Indian phone + bank account number (`9-18` digits) + 11-char IFSC (e.g. `HDFC0000001`).
-   - Sync the vendor with Cashfree Sandbox (`POST /api/payments/vendor/sync` -> `PGESCreateVendors` / `PGESUpdateVendors`).
-2. **Client Checkout (`/jobs/[id]/pay`):**
-   - As the job requester (client), review the agreed amount, platform fee (`5%` at `500` bps), and maker share breakdown calculated in integer paise.
-   - Choose whether to attach `order_splits` at order creation (`splitAtOrderCreation: true`) or hold for **Split After Payment** (`splitAtOrderCreation: false`, then `POST /api/payments/orders/:orderId/split` -> `PGOrderSplitAfterPayment` after payment confirmation and job completion).
-   - Click **Pay Now** to create a Sandbox order (`POST /api/payments/jobs/:jobId/orders` -> `PGCreateOrder`) and launch `@cashfreepayments/cashfree-js` hosted checkout with `mode: "sandbox"`.
-   - Never rely solely on frontend checkout return callbacks: the return flow and manual **Verify Payment** button call `POST /api/payments/orders/:orderId/verify`, which queries `PGOrderFetchPayments` on the backend before updating PostgreSQL.
-3. **Webhooks (`POST /api/webhooks/cashfree`):**
-   - Mounted in `apps/api/src/app.ts` with `express.raw({ type: "application/json", limit: "1mb" })` before `express.json()` and CSRF checks.
-   - Verifies `x-webhook-timestamp` and `x-webhook-signature` via HMAC-SHA256 and `crypto.timingSafeEqual`, deduplicates events in `CashfreeWebhookEvent`, and processes payment, Easy Split settlement, and refund webhooks idempotently.
-4. **Settlement Simulation & Recon:**
-   - Trigger Split After Payment (`POST /api/payments/orders/:orderId/split`) when testing held/post-payment splits.
-   - Refresh settlement status (`POST /api/payments/orders/:orderId/sync-split` -> `PGSplitOrderRecon`).
-   - Simulate vendor settlement transitions in Sandbox (`POST /api/payments/orders/:orderId/simulate-settlement` with `INITIATED`, `SUCCESS`, or `FAILED` -> `POST /pg/simulate/settlement/vendor`).
-5. **Test Refunds:**
-   - Create a refund (`POST /api/payments/orders/:orderId/refunds` -> `PGOrderCreateRefund`) with optional `sandboxSimulationStatus` (`SUCCESS`, `FAILED`, `PENDING`, `ACTIVE`, mapped to `refund_note`).
-   - Sync refund state via `POST /api/payments/orders/:orderId/refunds/:refundId/sync` (`PGOrderFetchRefund`).
+Keep secrets exclusively in backend environment variables (`.env` locally). Never expose `CASHFREE_CLIENT_SECRET` or `CASHFREE_WEBHOOK_SECRET` via `NEXT_PUBLIC_`.
+
+| Variable                    | Local Mock Default                | Sandbox / Staging                  | Notes                                                                          |
+| --------------------------- | --------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------ |
+| `PAYMENT_MODE`              | `mock`                            | `sandbox`                          | `live` is permanently rejected; `mock` is rejected when `NODE_ENV=production`. |
+| `CASHFREE_ENV`              | `sandbox`                         | `sandbox`                          | Locked to `"sandbox"`.                                                         |
+| `CASHFREE_SANDBOX_BASE_URL` | `https://sandbox.cashfree.com/pg` | `https://sandbox.cashfree.com/pg`  | Locked to Cashfree Sandbox base URL.                                           |
+| `CASHFREE_API_VERSION`      | `2025-01-01`                      | `2025-01-01`                       | `x-api-version` header.                                                        |
+| `CASHFREE_PLATFORM_FEE_BPS` | `500`                             | `500`                              | 5% fee calculated in integer paise.                                            |
+| `CASHFREE_CLIENT_ID`        | Optional                          | `TEST...` (Required for API calls) | Cashfree Test Mode API Client ID.                                              |
+| `CASHFREE_CLIENT_SECRET`    | Optional                          | `cfsk_ma_test_...` (Paired)        | Cashfree Test Mode API Secret.                                                 |
+| `CASHFREE_WEBHOOK_SECRET`   | Optional                          | Optional override                  | Defaults to `CASHFREE_CLIENT_SECRET`.                                          |
+
+---
+
+## Admin Console & Promoting a Platform Administrator
+
+1. Register and verify the intended admin student account via normal email OTP signup (`/signup` -> `/verify-email`).
+2. Promote that verified user cleanly via CLI or seed env var (no hardcoded admin passwords):
+   ```bash
+   pnpm --filter @campus-os/database exec tsx src/promote-admin.ts admin@college.edu
+   ```
+   Or set `SEED_ADMIN_EMAIL=admin@college.edu` before `pnpm db:seed`.
+3. Sign in and visit `/admin` (protected server-side and across all `/api/admin/platform/*` endpoints by `requirePlatformAdmin`).
+
+---
+
+## Local Demo & Sandbox Testing Walkthrough
+
+- **Demo Mode (`PAYMENT_MODE=mock`):**
+  1. Open `/earnings` as Maker, pick any simulated onboarding outcome (`ACTIVE`, `PENDING`, `ACTION_REQUIRED`, `REJECTED`), and save.
+  2. Open `/jobs/<id>/pay` as Client, click **Create DEMO Order**, then run **Simulate Payment Success / Pending / Failure**, **Demo Settle Maker**, or **Issue Refund** cleanly.
+  3. Sign in as Admin (`/admin`) to inspect separated `MOCK` vs `CASHFREE_SANDBOX` metrics, webhook duplicate logs, `PaymentEvent` timelines, disputes, moderation reports, and CSV exports.
+- **Sandbox Mode (`PAYMENT_MODE=sandbox`):**
+  1. Add `PAYMENT_MODE=sandbox`, `CASHFREE_CLIENT_ID`, and `CASHFREE_CLIENT_SECRET` to `.env`.
+  2. Expose port `4000` over HTTPS (e.g., `ngrok http 4000`) and set `API_PUBLIC_URL=https://<tunnel>.ngrok-free.app` so `notify_url` is attached on orders.
+  3. Enable Easy Split in `/earnings` -> **Enable Easy Split (Sandbox)** (`POST /api/payments/sandbox/easy-split/enable`), register maker UPI/Bank (`testsuccess@gocash` / `HDFC0000001`), and complete hosted checkout at `/jobs/<id>/pay`.

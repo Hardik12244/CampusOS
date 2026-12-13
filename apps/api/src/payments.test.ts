@@ -21,6 +21,7 @@ process.env.NODE_ENV = "test";
 process.env.WEB_URL ??= "http://localhost:3000";
 process.env.EMAIL_PROVIDER = "development";
 process.env.STORAGE_PROVIDER = "local";
+process.env.PAYMENT_MODE = "sandbox";
 process.env.CASHFREE_ENV = "sandbox";
 process.env.CASHFREE_SANDBOX_BASE_URL = "https://sandbox.cashfree.com/pg";
 process.env.CASHFREE_CLIENT_ID = "TEST_SANDBOX_CLIENT_ID";
