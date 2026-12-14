@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { apiRequest, type AuthSessionData } from "@/lib/api";
 
 interface AuthContextValue {
@@ -55,11 +55,12 @@ export function AuthProvider({
     }
   }, [router]);
 
-  return (
-    <AuthContext.Provider value={{ auth, loading, setAuth, refreshAuth, logout }}>
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo(
+    () => ({ auth, loading, setAuth, refreshAuth, logout }),
+    [auth, loading, refreshAuth, logout],
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {

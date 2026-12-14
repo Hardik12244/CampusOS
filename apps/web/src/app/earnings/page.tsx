@@ -44,11 +44,10 @@ async function getInitialEarnings(): Promise<MakerEarningsResponse | null> {
 }
 
 export default async function EarningsPage() {
-  const auth = await getServerAuth();
+  const [auth, initialData] = await Promise.all([getServerAuth(), getInitialEarnings()]);
   if (!auth) {
     redirect("/login?next=/earnings");
   }
 
-  const initialData = await getInitialEarnings();
   return <MakerEarningsClient initialData={initialData} />;
 }

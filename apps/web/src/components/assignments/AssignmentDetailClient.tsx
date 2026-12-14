@@ -95,7 +95,6 @@ export function AssignmentDetailClient({
         title: "Assignment request deleted",
       });
       router.push("/my-requests");
-      router.refresh();
     } catch (error) {
       showToast({
         tone: "error",

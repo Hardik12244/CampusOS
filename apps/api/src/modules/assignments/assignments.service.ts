@@ -130,8 +130,64 @@ const ASSIGNMENT_REQUEST_SELECT = {
   },
 } satisfies Prisma.AssignmentRequestSelect;
 
+const ASSIGNMENT_CARD_SELECT = {
+  id: true,
+  title: true,
+  description: true,
+  category: true,
+  budgetPaise: true,
+  originalBudgetPaise: true,
+  isBudgetFlexible: true,
+  deadline: true,
+  status: true,
+  requesterId: true,
+  selectedProviderId: true,
+  awardedAt: true,
+  collegeId: true,
+  createdAt: true,
+  updatedAt: true,
+  requester: {
+    select: {
+      id: true,
+      profile: {
+        select: {
+          fullName: true,
+          username: true,
+          profileImageUrl: true,
+          course: true,
+          branch: true,
+          graduationYear: true,
+        },
+      },
+    },
+  },
+  college: {
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      shortName: true,
+      city: true,
+      state: true,
+    },
+  },
+  _count: {
+    select: {
+      attachments: true,
+      bids: {
+        where: {
+          status: { not: BidStatus.WITHDRAWN },
+        },
+      },
+    },
+  },
+} satisfies Prisma.AssignmentRequestSelect;
+
 type AssignmentRow = Prisma.AssignmentRequestGetPayload<{
   select: typeof ASSIGNMENT_REQUEST_SELECT;
+}>;
+type AssignmentCardRow = Prisma.AssignmentRequestGetPayload<{
+  select: typeof ASSIGNMENT_CARD_SELECT;
 }>;
 
 export interface UploadedFileInput {
@@ -167,6 +223,40 @@ function formatPublicStudentSummary(
         branch: null,
         graduationYear: null,
       };
+}
+
+function serializeAssignmentCard(row: AssignmentCardRow, currentUserId: string) {
+  const isOwner = row.requesterId === currentUserId;
+  const isSelectedProvider = row.selectedProviderId === currentUserId;
+  const requester = formatPublicStudentSummary(row.requester.profile);
+
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    additionalInstructions: null,
+    category: row.category,
+    budgetPaise: row.budgetPaise,
+    originalBudgetPaise: row.originalBudgetPaise ?? row.budgetPaise,
+    isBudgetFlexible: row.isBudgetFlexible,
+    budgetHistory: [],
+    deadline: row.deadline,
+    status: row.status,
+    awardedAt: row.awardedAt,
+    collegeId: row.collegeId,
+    requesterId: row.requesterId,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    isOwner,
+    isSelectedProvider,
+    requester,
+    selectedProvider: null,
+    college: row.college,
+    attachments: [],
+    attachmentCount: row._count.attachments,
+    proposalCount: row._count.bids,
+    agreement: null,
+  };
 }
 
 function serializeAssignmentRequest(row: AssignmentRow, currentUserId: string) {
@@ -387,12 +477,12 @@ export async function browseAssignmentRequests(params: {
       orderBy: getOrderBy(query.sort),
       skip: offset,
       take: query.limit,
-      select: ASSIGNMENT_REQUEST_SELECT,
+      select: ASSIGNMENT_CARD_SELECT,
     }),
   ]);
 
   return {
-    requests: rows.map((row) => serializeAssignmentRequest(row, params.currentUserId)),
+    requests: rows.map((row) => serializeAssignmentCard(row, params.currentUserId)),
     pagination: {
       total,
       page: query.page,
@@ -429,46 +519,49 @@ export async function getMyAssignmentRequests(params: {
         : query.status,
   };
 
-  const total = await prisma.assignmentRequest.count({ where });
-  const rows = await prisma.assignmentRequest.findMany({
-    where,
-    orderBy: [{ createdAt: "desc" }],
-    skip: offset,
-    take: query.limit,
-    select: ASSIGNMENT_REQUEST_SELECT,
-  });
+  const [total, rows] = await Promise.all([
+    prisma.assignmentRequest.count({ where }),
+    prisma.assignmentRequest.findMany({
+      where,
+      orderBy: [{ createdAt: "desc" }],
+      skip: offset,
+      take: query.limit,
+      select: ASSIGNMENT_REQUEST_SELECT,
+    }),
+  ]);
 
   const requestIds = rows.map((row) => row.id);
   const activeBidsByRequest = new Map<string, number[]>();
   const unreadNotifByRequest = new Map<string, number>();
 
   if (requestIds.length > 0) {
-    const activeBidRows = await prisma.bid.findMany({
-      where: {
-        assignmentRequestId: { in: requestIds },
-        status: BidStatus.PENDING,
-      },
-      select: {
-        assignmentRequestId: true,
-        proposedPricePaise: true,
-      },
-    });
+    const [activeBidRows, unreadRows] = await Promise.all([
+      prisma.bid.findMany({
+        where: {
+          assignmentRequestId: { in: requestIds },
+          status: BidStatus.PENDING,
+        },
+        select: {
+          assignmentRequestId: true,
+          proposedPricePaise: true,
+        },
+      }),
+      prisma.notification.groupBy({
+        by: ["entityId"],
+        where: {
+          userId: params.requesterId,
+          type: NotificationType.BID_RECEIVED,
+          isRead: false,
+          entityId: { in: requestIds },
+        },
+        _count: { _all: true },
+      }),
+    ]);
     for (const bid of activeBidRows) {
       const list = activeBidsByRequest.get(bid.assignmentRequestId) ?? [];
       list.push(bid.proposedPricePaise);
       activeBidsByRequest.set(bid.assignmentRequestId, list);
     }
-
-    const unreadRows = await prisma.notification.groupBy({
-      by: ["entityId"],
-      where: {
-        userId: params.requesterId,
-        type: NotificationType.BID_RECEIVED,
-        isRead: false,
-        entityId: { in: requestIds },
-      },
-      _count: { _all: true },
-    });
     for (const notif of unreadRows) {
       if (notif.entityId) {
         unreadNotifByRequest.set(notif.entityId, notif._count._all);
@@ -509,44 +602,44 @@ export async function getMyAssignmentRequests(params: {
 
 export async function getAssignmentRequestById(params: { requestId: string; auth: AuthContext }) {
   const prisma = getPrismaClient();
-  const row = await prisma.assignmentRequest.findFirst({
-    where: {
-      id: params.requestId,
-      deletedAt: null,
-      status: { not: AssignmentRequestStatus.DELETED },
-    },
-    select: ASSIGNMENT_REQUEST_SELECT,
-  });
+  const [row, candidateMyBid] = await Promise.all([
+    prisma.assignmentRequest.findFirst({
+      where: {
+        id: params.requestId,
+        deletedAt: null,
+        status: { not: AssignmentRequestStatus.DELETED },
+      },
+      select: ASSIGNMENT_REQUEST_SELECT,
+    }),
+    prisma.bid.findFirst({
+      where: {
+        assignmentRequestId: params.requestId,
+        providerId: params.auth.user.id,
+      },
+      orderBy: [{ createdAt: "desc" }],
+      select: {
+        id: true,
+        assignmentRequestId: true,
+        providerId: true,
+        collegeId: true,
+        proposedPricePaise: true,
+        message: true,
+        status: true,
+        withdrawnAt: true,
+        rejectedAt: true,
+        acceptedAt: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    }),
+  ]);
 
   if (!row || !hasCollegeAccess(params.auth, row.collegeId)) {
     throw new AppError(404, "REQUEST_NOT_FOUND", "Assignment request not found");
   }
 
   const serialized = serializeAssignmentRequest(row, params.auth.user.id);
-  const myBid =
-    row.requesterId === params.auth.user.id
-      ? null
-      : await prisma.bid.findFirst({
-          where: {
-            assignmentRequestId: row.id,
-            providerId: params.auth.user.id,
-          },
-          orderBy: [{ createdAt: "desc" }],
-          select: {
-            id: true,
-            assignmentRequestId: true,
-            providerId: true,
-            collegeId: true,
-            proposedPricePaise: true,
-            message: true,
-            status: true,
-            withdrawnAt: true,
-            rejectedAt: true,
-            acceptedAt: true,
-            createdAt: true,
-            updatedAt: true,
-          },
-        });
+  const myBid = row.requesterId === params.auth.user.id ? null : candidateMyBid;
 
   return {
     ...serialized,

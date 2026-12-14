@@ -9,7 +9,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -32,26 +32,46 @@ import { LocalDateTime } from "./LocalDateTime";
 type RoleTab = "ALL" | "REQUESTER" | "PROVIDER";
 type StatusFilter = "ALL" | JobStatus;
 
-export function MyJobsView({ initialAuth }: { initialAuth: AuthSessionData }) {
+export function MyJobsView({
+  initialAuth,
+  initialData,
+}: {
+  initialAuth: AuthSessionData;
+  initialData?: JobsListResponse | null;
+}) {
   const activeCollegeId = initialAuth.memberships[0]?.collegeId;
 
   const [role, setRole] = useState<RoleTab>("ALL");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [page, setPage] = useState(1);
 
-  const [jobs, setJobs] = useState<JobItem[]>([]);
-  const [pagination, setPagination] = useState({
-    total: 0,
-    page: 1,
-    limit: 12,
-    totalPages: 1,
-    hasMore: false,
-  });
-  const [loading, setLoading] = useState(true);
+  const [jobs, setJobs] = useState<JobItem[]>(initialData?.jobs ?? []);
+  const [pagination, setPagination] = useState(
+    initialData?.pagination ?? {
+      total: 0,
+      page: 1,
+      limit: 12,
+      totalPages: 1,
+      hasMore: false,
+    },
+  );
+  const [loading, setLoading] = useState(!initialData);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const skipInitialFetchRef = useRef(Boolean(initialData));
 
   useEffect(() => {
+    if (
+      skipInitialFetchRef.current &&
+      role === "ALL" &&
+      statusFilter === "ALL" &&
+      page === 1 &&
+      reloadTick === 0
+    ) {
+      skipInitialFetchRef.current = false;
+      return;
+    }
+    skipInitialFetchRef.current = false;
     const controller = new AbortController();
 
     async function loadJobs() {

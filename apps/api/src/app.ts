@@ -4,7 +4,6 @@ import cors from "cors";
 import express, { type Express } from "express";
 import helmet from "helmet";
 import { env } from "./config/env.js";
-import { authenticate } from "./middleware/auth.js";
 import { csrfProtection } from "./middleware/csrf.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { notFoundHandler } from "./middleware/notFound.js";
@@ -59,7 +58,7 @@ export function createApp(): Express {
     );
   }
 
-  app.use("/api", csrfProtection, authenticate, apiRouter);
+  app.use("/api", csrfProtection, apiRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

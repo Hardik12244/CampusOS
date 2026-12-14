@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireAuth } from "../../middleware/auth.js";
+import { authenticate, requireAuth } from "../../middleware/auth.js";
 import {
   authRateLimiter,
   emailRateLimiter,
@@ -26,11 +26,11 @@ authRouter.post("/register", authRateLimiter, registerController);
 authRouter.post("/login", authRateLimiter, loginController);
 authRouter.get("/google", authRateLimiter, googleAuthStartController);
 authRouter.get("/google/callback", authRateLimiter, googleAuthCallbackController);
-authRouter.post("/logout", logoutController);
-authRouter.post("/logout-all", requireAuth, logoutAllController);
-authRouter.get("/me", requireAuth, meController);
+authRouter.post("/logout", authenticate, logoutController);
+authRouter.post("/logout-all", authenticate, requireAuth, logoutAllController);
+authRouter.get("/me", authenticate, requireAuth, meController);
 authRouter.post("/verify-email", authRateLimiter, verifyEmailController);
 authRouter.post("/resend-verification", emailRateLimiter, resendVerificationController);
 authRouter.post("/forgot-password", passwordResetRateLimiter, forgotPasswordController);
 authRouter.post("/reset-password", passwordResetRateLimiter, resetPasswordController);
-authRouter.post("/change-password", requireAuth, changePasswordController);
+authRouter.post("/change-password", authenticate, requireAuth, changePasswordController);

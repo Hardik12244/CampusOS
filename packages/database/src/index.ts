@@ -13,7 +13,16 @@ function createDatabaseClients(): { pool: Pool; client: PrismaClient } {
     throw new Error("DATABASE_URL environment variable is not set");
   }
 
-  const pool = new Pool({ connectionString });
+  const pool = new Pool({
+    connectionString,
+    // Keep headroom for parallel Prisma sub-queries without exceeding Neon pooler budgets,
+    // and avoid dropping warm TLS + channel-binding connections every 10s between page loads.
+    max: 15,
+    idleTimeoutMillis: 120_000,
+    connectionTimeoutMillis: 10_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
+  });
   const adapter = new PrismaPg(pool);
   const client = new PrismaClient({
     adapter,

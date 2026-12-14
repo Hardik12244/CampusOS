@@ -96,9 +96,13 @@ function sortConversations(items: ConversationItem[]): ConversationItem[] {
 export function MessagesWorkspaceClient({
   currentUserId,
   initialConversationId,
+  initialConversations,
+  initialMessagesData,
 }: {
   currentUserId: string;
   initialConversationId: string | null;
+  initialConversations?: ConversationsListResponse | null;
+  initialMessagesData?: MessagesListResponse | null;
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -114,21 +118,37 @@ export function MessagesWorkspaceClient({
   const [filterTab, setFilterTab] = useState<FilterTab>("ALL");
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [conversations, setConversations] = useState<ConversationItem[]>([]);
-  const [loadedQueryKey, setLoadedQueryKey] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<ConversationItem[]>(
+    initialConversations ? sortConversations(initialConversations.conversations) : [],
+  );
+  const [loadedQueryKey, setLoadedQueryKey] = useState<string | null>(
+    initialConversations ? "ALL:" : null,
+  );
   const currentQueryKey = `${filterTab}:${debouncedSearch}`;
   const loadingConversations = loadedQueryKey !== currentQueryKey;
 
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(
     initialConversationId,
   );
-  const [activeConversation, setActiveConversation] = useState<ConversationItem | null>(null);
-  const [messages, setMessages] = useState<MessageItem[]>([]);
-  const [loadedThreadId, setLoadedThreadId] = useState<string | null>(null);
-  const loadingMessages = Boolean(selectedConversationId && loadedThreadId !== selectedConversationId);
+  const [activeConversation, setActiveConversation] = useState<ConversationItem | null>(
+    initialMessagesData?.conversation ?? null,
+  );
+  const [messages, setMessages] = useState<MessageItem[]>(initialMessagesData?.messages ?? []);
+  const [loadedThreadId, setLoadedThreadId] = useState<string | null>(
+    initialConversationId && initialMessagesData ? initialConversationId : null,
+  );
+  const loadingMessages = Boolean(
+    selectedConversationId && loadedThreadId !== selectedConversationId,
+  );
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [hasMoreMessages, setHasMoreMessages] = useState(false);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMoreMessages, setHasMoreMessages] = useState(
+    initialMessagesData?.pagination.hasMore ?? false,
+  );
+  const [nextCursor, setNextCursor] = useState<string | null>(
+    initialMessagesData?.pagination.nextCursor ?? null,
+  );
+  const skipInitialConversationsRef = useRef(Boolean(initialConversations));
+  const skipInitialMessagesRef = useRef(Boolean(initialConversationId && initialMessagesData));
 
   const [messageText, setMessageText] = useState("");
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
@@ -156,6 +176,11 @@ export function MessagesWorkspaceClient({
   }, []);
 
   useEffect(() => {
+    if (skipInitialConversationsRef.current && currentQueryKey === "ALL:") {
+      skipInitialConversationsRef.current = false;
+      return;
+    }
+    skipInitialConversationsRef.current = false;
     let cancelled = false;
     const params = new URLSearchParams();
     params.set("type", filterTab);
@@ -164,9 +189,7 @@ export function MessagesWorkspaceClient({
     }
     params.set("limit", "40");
 
-    void apiRequest<ConversationsListResponse>(
-      `/api/messages/conversations?${params.toString()}`,
-    )
+    void apiRequest<ConversationsListResponse>(`/api/messages/conversations?${params.toString()}`)
       .then((data) => {
         if (cancelled) {
           return;
@@ -225,6 +248,27 @@ export function MessagesWorkspaceClient({
     joinConversation(selectedConversationId);
     focusConversation(selectedConversationId);
 
+    if (
+      skipInitialMessagesRef.current &&
+      selectedConversationId === initialConversationId &&
+      initialMessagesData
+    ) {
+      skipInitialMessagesRef.current = false;
+      requestAnimationFrame(() => scrollToBottom("auto"));
+      const markReadTimer =
+        initialMessagesData.conversation.unreadCount > 0
+          ? setTimeout(() => {
+              void markRead(selectedConversationId);
+            }, 0)
+          : null;
+      return () => {
+        if (markReadTimer) clearTimeout(markReadTimer);
+        leaveConversation(selectedConversationId);
+        focusConversation(null);
+      };
+    }
+    skipInitialMessagesRef.current = false;
+
     void apiRequest<MessagesListResponse>(
       `/api/messages/conversations/${selectedConversationId}/messages?limit=40`,
     )
@@ -261,9 +305,7 @@ export function MessagesWorkspaceClient({
           tone: "error",
           title: "Could not open conversation",
           description:
-            error instanceof ApiClientError
-              ? error.message
-              : "Conversation may be unavailable.",
+            error instanceof ApiClientError ? error.message : "Conversation may be unavailable.",
         });
         setSelectedConversationId(null);
         setActiveConversation(null);
@@ -276,6 +318,8 @@ export function MessagesWorkspaceClient({
     };
   }, [
     selectedConversationId,
+    initialConversationId,
+    initialMessagesData,
     joinConversation,
     leaveConversation,
     focusConversation,
@@ -326,54 +370,62 @@ export function MessagesWorkspaceClient({
       }
     });
 
-    const unsubRead = subscribe("conversation:read", ({ conversationId, userId, lastReadMessageId, lastReadAt }) => {
-      setConversations((prev) =>
-        prev.map((conv) => {
-          if (conv.id !== conversationId) {
-            return conv;
-          }
-          if (userId === currentUserId) {
-            return { ...conv, unreadCount: 0, myLastReadMessageId: lastReadMessageId, myLastReadAt: lastReadAt };
-          }
-          return conv.otherParticipant
-            ? {
+    const unsubRead = subscribe(
+      "conversation:read",
+      ({ conversationId, userId, lastReadMessageId, lastReadAt }) => {
+        setConversations((prev) =>
+          prev.map((conv) => {
+            if (conv.id !== conversationId) {
+              return conv;
+            }
+            if (userId === currentUserId) {
+              return {
                 ...conv,
-                otherParticipant: {
-                  ...conv.otherParticipant,
-                  lastReadMessageId,
-                  lastReadAt,
-                },
-              }
-            : conv;
-        }),
-      );
+                unreadCount: 0,
+                myLastReadMessageId: lastReadMessageId,
+                myLastReadAt: lastReadAt,
+              };
+            }
+            return conv.otherParticipant
+              ? {
+                  ...conv,
+                  otherParticipant: {
+                    ...conv.otherParticipant,
+                    lastReadMessageId,
+                    lastReadAt,
+                  },
+                }
+              : conv;
+          }),
+        );
 
-      if (selectedIdRef.current === conversationId) {
-        setActiveConversation((prev) => {
-          if (!prev) {
-            return prev;
-          }
-          if (userId === currentUserId) {
-            return {
-              ...prev,
-              unreadCount: 0,
-              myLastReadMessageId: lastReadMessageId,
-              myLastReadAt: lastReadAt,
-            };
-          }
-          return prev.otherParticipant
-            ? {
+        if (selectedIdRef.current === conversationId) {
+          setActiveConversation((prev) => {
+            if (!prev) {
+              return prev;
+            }
+            if (userId === currentUserId) {
+              return {
                 ...prev,
-                otherParticipant: {
-                  ...prev.otherParticipant,
-                  lastReadMessageId,
-                  lastReadAt,
-                },
-              }
-            : prev;
-        });
-      }
-    });
+                unreadCount: 0,
+                myLastReadMessageId: lastReadMessageId,
+                myLastReadAt: lastReadAt,
+              };
+            }
+            return prev.otherParticipant
+              ? {
+                  ...prev,
+                  otherParticipant: {
+                    ...prev.otherParticipant,
+                    lastReadMessageId,
+                    lastReadAt,
+                  },
+                }
+              : prev;
+          });
+        }
+      },
+    );
 
     return () => {
       unsubMessage();
@@ -517,8 +569,7 @@ export function MessagesWorkspaceClient({
       showToast({
         tone: "error",
         title: "Message failed to send",
-        description:
-          error instanceof ApiClientError ? error.message : "Please try sending again.",
+        description: error instanceof ApiClientError ? error.message : "Please try sending again.",
       });
     } finally {
       setSending(false);
@@ -680,9 +731,7 @@ export function MessagesWorkspaceClient({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
                           <p className="truncate text-sm font-semibold text-[#171717]">
-                            {conv.type === "JOB" && other
-                              ? `${other.fullName}`
-                              : conv.title}
+                            {conv.type === "JOB" && other ? `${other.fullName}` : conv.title}
                           </p>
                           <span className="shrink-0 text-[11px] text-[#78716C]">
                             {conv.lastMessageAt ? formatRelativeTime(conv.lastMessageAt) : ""}
@@ -733,11 +782,10 @@ export function MessagesWorkspaceClient({
                 <div className="flex h-14 w-14 items-center justify-center rounded-3xl border border-[#E7E5E0] bg-[#FAFAF8]">
                   <MessageSquare className="h-6 w-6 text-[#171717]" />
                 </div>
-                <h2 className="mt-4 text-lg font-semibold text-[#171717]">
-                  Select a conversation
-                </h2>
+                <h2 className="mt-4 text-lg font-semibold text-[#171717]">Select a conversation</h2>
                 <p className="mt-1.5 max-w-sm text-sm text-[#57534E]">
-                  Pick a thread from the left or start a direct chat from any student profile or job workspace.
+                  Pick a thread from the left or start a direct chat from any student profile or job
+                  workspace.
                 </p>
                 <div className="mt-5 flex flex-wrap justify-center gap-2">
                   <Link
@@ -775,7 +823,9 @@ export function MessagesWorkspaceClient({
                     </button>
 
                     <Avatar
-                      name={activeConversation.otherParticipant?.fullName ?? activeConversation.title}
+                      name={
+                        activeConversation.otherParticipant?.fullName ?? activeConversation.title
+                      }
                       imageUrl={activeConversation.otherParticipant?.profileImageUrl}
                       size="md"
                     />
@@ -783,7 +833,8 @@ export function MessagesWorkspaceClient({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="truncate text-sm font-semibold text-[#171717]">
-                          {activeConversation.otherParticipant?.fullName ?? activeConversation.title}
+                          {activeConversation.otherParticipant?.fullName ??
+                            activeConversation.title}
                         </h2>
                         <Badge tone={getConversationBadge(activeConversation.type).tone}>
                           {getConversationBadge(activeConversation.type).label}

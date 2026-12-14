@@ -1,7 +1,6 @@
 import {
   AccountStatus,
   AssignmentRequestStatus,
-  CollegeMembershipReportStatus,
   DisputeResolutionDecision,
   DisputeStatus,
   JobActivityType,
@@ -95,61 +94,48 @@ export async function getAdminPlatformOverview() {
     PaymentStatus.REFUNDED,
   ]);
 
+  interface OverviewCountSummaryRow {
+    totalUsers: number;
+    activeUsers: number;
+    suspendedUsers: number;
+    totalRequests: number;
+    openRequests: number;
+    totalBids: number;
+    totalJobs: number;
+    inProgressJobs: number;
+    completedJobs: number;
+    cancelledJobs: number;
+    disputedJobs: number;
+    openDisputes: number;
+    openModerationReports: number;
+    openMembershipReports: number;
+  }
+
   const [
-    totalUsers,
-    activeUsers,
-    suspendedUsers,
-    totalRequests,
-    openRequests,
-    totalBids,
-    totalJobs,
-    inProgressJobs,
-    completedJobs,
-    cancelledJobs,
-    disputedJobsCount,
-    openDisputes,
-    openModerationReports,
-    openMembershipReports,
+    summaryRows,
     ordersAll,
     recentUsers,
     recentRequests,
     recentCompletedJobs,
     jobStatusGroups,
   ] = await Promise.all([
-    prisma.user.count({ where: { accountStatus: { not: AccountStatus.DELETED } } }),
-    prisma.user.count({
-      where: { accountStatus: AccountStatus.ACTIVE, emailVerifiedAt: { not: null } },
-    }),
-    prisma.user.count({ where: { accountStatus: AccountStatus.SUSPENDED } }),
-    prisma.assignmentRequest.count({ where: { deletedAt: null } }),
-    prisma.assignmentRequest.count({
-      where: { deletedAt: null, status: AssignmentRequestStatus.OPEN },
-    }),
-    prisma.bid.count(),
-    prisma.jobAgreement.count(),
-    prisma.jobAgreement.count({
-      where: {
-        jobStatus: {
-          in: [
-            JobStatus.AWARDED,
-            JobStatus.IN_PROGRESS,
-            JobStatus.SUBMITTED,
-            JobStatus.REVISION_REQUESTED,
-          ],
-        },
-      },
-    }),
-    prisma.jobAgreement.count({ where: { jobStatus: JobStatus.COMPLETED } }),
-    prisma.jobAgreement.count({ where: { jobStatus: JobStatus.CANCELLED } }),
-    prisma.dispute.groupBy({
-      by: ["jobId"],
-      where: { status: { in: [DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW] } },
-    }),
-    prisma.dispute.count({
-      where: { status: { in: [DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW] } },
-    }),
-    prisma.moderationReport.count({ where: { status: CollegeMembershipReportStatus.OPEN } }),
-    prisma.collegeMembershipReport.count({ where: { status: CollegeMembershipReportStatus.OPEN } }),
+    prisma.$queryRaw<OverviewCountSummaryRow[]>`
+      SELECT
+        (SELECT COUNT(*)::int FROM "users" WHERE "accountStatus" <> 'DELETED'::"AccountStatus") AS "totalUsers",
+        (SELECT COUNT(*)::int FROM "users" WHERE "accountStatus" = 'ACTIVE'::"AccountStatus" AND "emailVerifiedAt" IS NOT NULL) AS "activeUsers",
+        (SELECT COUNT(*)::int FROM "users" WHERE "accountStatus" = 'SUSPENDED'::"AccountStatus") AS "suspendedUsers",
+        (SELECT COUNT(*)::int FROM "assignment_requests" WHERE "deletedAt" IS NULL) AS "totalRequests",
+        (SELECT COUNT(*)::int FROM "assignment_requests" WHERE "deletedAt" IS NULL AND "status" = 'OPEN'::"AssignmentRequestStatus") AS "openRequests",
+        (SELECT COUNT(*)::int FROM "bids") AS "totalBids",
+        (SELECT COUNT(*)::int FROM "job_agreements") AS "totalJobs",
+        (SELECT COUNT(*)::int FROM "job_agreements" WHERE "jobStatus" IN ('AWARDED'::"JobStatus", 'IN_PROGRESS'::"JobStatus", 'SUBMITTED'::"JobStatus", 'REVISION_REQUESTED'::"JobStatus")) AS "inProgressJobs",
+        (SELECT COUNT(*)::int FROM "job_agreements" WHERE "jobStatus" = 'COMPLETED'::"JobStatus") AS "completedJobs",
+        (SELECT COUNT(*)::int FROM "job_agreements" WHERE "jobStatus" = 'CANCELLED'::"JobStatus") AS "cancelledJobs",
+        (SELECT COUNT(DISTINCT "jobId")::int FROM "disputes" WHERE "status" IN ('OPEN'::"DisputeStatus", 'UNDER_REVIEW'::"DisputeStatus")) AS "disputedJobs",
+        (SELECT COUNT(*)::int FROM "disputes" WHERE "status" IN ('OPEN'::"DisputeStatus", 'UNDER_REVIEW'::"DisputeStatus")) AS "openDisputes",
+        (SELECT COUNT(*)::int FROM "moderation_reports" WHERE "status" = 'OPEN'::"CollegeMembershipReportStatus") AS "openModerationReports",
+        (SELECT COUNT(*)::int FROM "college_membership_reports" WHERE "status" = 'OPEN'::"CollegeMembershipReportStatus") AS "openMembershipReports"
+    `,
     prisma.jobPaymentOrder.findMany({
       select: {
         paymentMode: true,
@@ -179,6 +165,23 @@ export async function getAdminPlatformOverview() {
       _count: { _all: true },
     }),
   ]);
+
+  const counts = summaryRows[0] ?? {
+    totalUsers: 0,
+    activeUsers: 0,
+    suspendedUsers: 0,
+    totalRequests: 0,
+    openRequests: 0,
+    totalBids: 0,
+    totalJobs: 0,
+    inProgressJobs: 0,
+    completedJobs: 0,
+    cancelledJobs: 0,
+    disputedJobs: 0,
+    openDisputes: 0,
+    openModerationReports: 0,
+    openMembershipReports: 0,
+  };
 
   const makeModeTotals = () => ({
     ordersCount: 0,
@@ -267,19 +270,19 @@ export async function getAdminPlatformOverview() {
   return {
     paymentEnvironment: getCashfreeSandboxStatus(),
     kpis: {
-      totalUsers,
-      activeUsers,
-      suspendedUsers,
-      totalRequests,
-      openRequests,
-      totalBids,
-      totalJobs,
-      inProgressJobs,
-      completedJobs,
-      cancelledJobs,
-      disputedJobs: disputedJobsCount.length,
-      openDisputes,
-      openReports: openModerationReports + openMembershipReports,
+      totalUsers: counts.totalUsers,
+      activeUsers: counts.activeUsers,
+      suspendedUsers: counts.suspendedUsers,
+      totalRequests: counts.totalRequests,
+      openRequests: counts.openRequests,
+      totalBids: counts.totalBids,
+      totalJobs: counts.totalJobs,
+      inProgressJobs: counts.inProgressJobs,
+      completedJobs: counts.completedJobs,
+      cancelledJobs: counts.cancelledJobs,
+      disputedJobs: counts.disputedJobs,
+      openDisputes: counts.openDisputes,
+      openReports: counts.openModerationReports + counts.openMembershipReports,
       paymentVolumePaise:
         financialsByMode.MOCK.paymentVolumePaise +
         financialsByMode.CASHFREE_SANDBOX.paymentVolumePaise,

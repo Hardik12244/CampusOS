@@ -18,16 +18,16 @@ const CHIP_ACCENTS = ["lime", "lavender", "sky", "butter"] as const;
 
 export default async function PublicProfilePage({ params }: PublicProfilePageProps) {
   const { username } = await params;
-  const auth = await getServerAuth();
+  const [auth, profileResult] = await Promise.all([
+    getServerAuth(),
+    getServerPublicProfile(username),
+  ]);
 
-  if (!auth) {
+  if (!auth || profileResult.unauthorized) {
     redirect(`/login?next=${encodeURIComponent(`/profile/${username}`)}`);
   }
 
-  const { profile, unauthorized } = await getServerPublicProfile(username);
-  if (unauthorized) {
-    redirect(`/login?next=${encodeURIComponent(`/profile/${username}`)}`);
-  }
+  const { profile } = profileResult;
   if (!profile) {
     notFound();
   }

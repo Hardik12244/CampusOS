@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireAuth, requireVerifiedEmail } from "../middleware/auth.js";
+import { authenticate, requireAuth, requireVerifiedEmail } from "../middleware/auth.js";
 import { adminRouter } from "../modules/admin/admin.routes.js";
 import { agreementsRouter } from "../modules/agreements/agreements.routes.js";
 import { assignmentsRouter } from "../modules/assignments/assignments.routes.js";
@@ -20,20 +20,21 @@ export const apiRouter: Router = Router();
 apiRouter.use("/health", healthRouter);
 apiRouter.use("/auth", authRouter);
 apiRouter.use("/colleges", collegesRouter);
-apiRouter.use("/profiles", profilesRouter);
-apiRouter.use("/admin", adminRouter);
-apiRouter.use("/assignment-requests", assignmentsRouter);
+apiRouter.use("/profiles", authenticate, profilesRouter);
+apiRouter.use("/admin", authenticate, adminRouter);
+apiRouter.use("/assignment-requests", authenticate, assignmentsRouter);
 apiRouter.get(
   "/assignments/:requestId/bidding-insights",
+  authenticate,
   requireAuth,
   requireVerifiedEmail,
   getPublicBiddingInsightsController,
 );
-apiRouter.use("/bids", bidsRouter);
-apiRouter.use("/agreements", agreementsRouter);
-apiRouter.use("/jobs", jobsRouter);
-apiRouter.use("/messages", messagingRouter);
-apiRouter.use("/notifications", notificationsRouter);
-apiRouter.use("/payments", paymentsRouter);
-apiRouter.use("/disputes", disputesRouter);
-apiRouter.use("/reports", reportsRouter);
+apiRouter.use("/bids", authenticate, bidsRouter);
+apiRouter.use("/agreements", authenticate, agreementsRouter);
+apiRouter.use("/jobs", authenticate, jobsRouter);
+apiRouter.use("/messages", authenticate, messagingRouter);
+apiRouter.use("/notifications", authenticate, notificationsRouter);
+apiRouter.use("/payments", authenticate, paymentsRouter);
+apiRouter.use("/disputes", authenticate, disputesRouter);
+apiRouter.use("/reports", authenticate, reportsRouter);

@@ -31,16 +31,16 @@ export const dynamic = "force-dynamic";
 
 export default async function AssignmentDetailPage({ params }: AssignmentDetailPageProps) {
   const { id } = await params;
-  const auth = await getServerAuth();
+  const [auth, requestResult] = await Promise.all([
+    getServerAuth(),
+    getServerAssignmentRequest(id),
+  ]);
 
-  if (!auth) {
+  if (!auth || requestResult.unauthorized) {
     redirect(`/login?next=${encodeURIComponent(`/assignments/${id}`)}`);
   }
 
-  const { request, unauthorized, forbidden } = await getServerAssignmentRequest(id);
-  if (unauthorized) {
-    redirect(`/login?next=${encodeURIComponent(`/assignments/${id}`)}`);
-  }
+  const { request, forbidden } = requestResult;
   if (forbidden || !request) {
     notFound();
   }

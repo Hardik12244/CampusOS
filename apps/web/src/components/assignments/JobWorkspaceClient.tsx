@@ -176,7 +176,6 @@ export function JobWorkspaceClient({
   async function refreshDetails() {
     const fresh = await apiRequest<JobDetailsResponse>(`/api/jobs/${encodeURIComponent(job.id)}`);
     setDetails(fresh);
-    router.refresh();
   }
 
   async function handleStartWork() {

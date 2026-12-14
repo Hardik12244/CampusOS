@@ -198,7 +198,6 @@ export function ReceivedProposalsSection({
         title: `Proposal from ${bid.provider.fullName} rejected`,
       });
       setReloadTick((t) => t + 1);
-      router.refresh();
     } catch (error) {
       showToast({
         tone: "error",

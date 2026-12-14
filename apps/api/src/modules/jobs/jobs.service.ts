@@ -44,6 +44,79 @@ const PUBLIC_PROFILE_SELECT = {
   graduationYear: true,
 } satisfies Prisma.ProfileSelect;
 
+const JOB_LIST_SELECT = {
+  id: true,
+  assignmentRequestId: true,
+  acceptedBidId: true,
+  requesterId: true,
+  providerId: true,
+  collegeId: true,
+  agreedPricePaise: true,
+  agreedDeadline: true,
+  status: true,
+  jobStatus: true,
+  paymentState: true,
+  startedAt: true,
+  submittedAt: true,
+  completedAt: true,
+  cancelledAt: true,
+  approvedById: true,
+  lastActivityAt: true,
+  createdAt: true,
+  updatedAt: true,
+  assignmentRequest: {
+    select: {
+      id: true,
+      title: true,
+      category: true,
+      budgetPaise: true,
+      deadline: true,
+      status: true,
+      deletedAt: true,
+      college: {
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          shortName: true,
+          city: true,
+          state: true,
+        },
+      },
+    },
+  },
+  requester: {
+    select: {
+      id: true,
+      profile: { select: PUBLIC_PROFILE_SELECT },
+    },
+  },
+  provider: {
+    select: {
+      id: true,
+      profile: { select: PUBLIC_PROFILE_SELECT },
+    },
+  },
+  cancellationRequests: {
+    where: { status: CancellationRequestStatus.PENDING },
+    orderBy: { createdAt: "desc" },
+    take: 1,
+    select: {
+      id: true,
+      initiatedById: true,
+      reason: true,
+      status: true,
+      createdAt: true,
+    },
+  },
+  _count: {
+    select: {
+      submissions: true,
+      reviews: true,
+    },
+  },
+} satisfies Prisma.JobAgreementSelect;
+
 const JOB_SUMMARY_SELECT = {
   id: true,
   assignmentRequestId: true,
@@ -236,6 +309,7 @@ const REVIEW_SELECT = {
 } satisfies Prisma.JobReviewSelect;
 
 type JobSummaryRow = Prisma.JobAgreementGetPayload<{ select: typeof JOB_SUMMARY_SELECT }>;
+type JobListRow = Prisma.JobAgreementGetPayload<{ select: typeof JOB_LIST_SELECT }>;
 type SubmissionRow = Prisma.JobSubmissionGetPayload<{ select: typeof SUBMISSION_SELECT }>;
 type CancellationRow = Prisma.JobCancellationRequestGetPayload<{
   select: typeof CANCELLATION_SELECT;
@@ -273,6 +347,48 @@ function formatPublicUser(
         branch: null,
         graduationYear: null,
       };
+}
+
+function serializeJobListSummary(row: JobListRow, currentUserId: string) {
+  return {
+    id: row.id,
+    assignmentRequestId: row.assignmentRequestId,
+    acceptedBidId: row.acceptedBidId,
+    requesterId: row.requesterId,
+    providerId: row.providerId,
+    collegeId: row.collegeId,
+    agreedPricePaise: row.agreedPricePaise,
+    agreedDeadline: row.agreedDeadline,
+    jobStatus: row.jobStatus,
+    paymentState: row.paymentState,
+    startedAt: row.startedAt,
+    submittedAt: row.submittedAt,
+    completedAt: row.completedAt,
+    cancelledAt: row.cancelledAt,
+    approvedById: row.approvedById,
+    lastActivityAt: row.lastActivityAt,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    viewerRole: row.requesterId === currentUserId ? ("REQUESTER" as const) : ("PROVIDER" as const),
+    submissionCount: row._count.submissions,
+    reviewCount: row._count.reviews,
+    pendingCancellation: row.cancellationRequests[0] ?? null,
+    assignmentRequest: {
+      id: row.assignmentRequest.id,
+      title: row.assignmentRequest.title,
+      description: "",
+      additionalInstructions: null,
+      category: row.assignmentRequest.category,
+      budgetPaise: row.assignmentRequest.budgetPaise,
+      deadline: row.assignmentRequest.deadline,
+      status: row.assignmentRequest.status,
+      college: row.assignmentRequest.college,
+      attachments: [],
+    },
+    acceptedBid: null,
+    requester: formatPublicUser(row.requester.profile),
+    provider: formatPublicUser(row.provider.profile),
+  };
 }
 
 function serializeJobSummary(row: JobSummaryRow, currentUserId: string) {
@@ -508,12 +624,12 @@ export async function listMyJobs(params: {
       orderBy: [{ lastActivityAt: "desc" }, { createdAt: "desc" }],
       skip: offset,
       take: params.query.limit,
-      select: JOB_SUMMARY_SELECT,
+      select: JOB_LIST_SELECT,
     }),
   ]);
 
   return {
-    jobs: rows.map((row) => serializeJobSummary(row, params.auth.user.id)),
+    jobs: rows.map((row) => serializeJobListSummary(row, params.auth.user.id)),
     pagination: {
       total,
       page: params.query.page,
@@ -527,10 +643,33 @@ export async function listMyJobs(params: {
 export async function getJobDetails(params: { jobId: string; auth: AuthContext }) {
   const prisma = getPrismaClient();
 
-  const jobRow = await prisma.jobAgreement.findUnique({
-    where: { id: params.jobId },
-    select: JOB_SUMMARY_SELECT,
-  });
+  const [jobRow, submissions, cancellations, activities, reviews] = await Promise.all([
+    prisma.jobAgreement.findUnique({
+      where: { id: params.jobId },
+      select: JOB_SUMMARY_SELECT,
+    }),
+    prisma.jobSubmission.findMany({
+      where: { jobId: params.jobId },
+      orderBy: [{ versionNumber: "desc" }],
+      select: SUBMISSION_SELECT,
+    }),
+    prisma.jobCancellationRequest.findMany({
+      where: { jobId: params.jobId },
+      orderBy: [{ createdAt: "desc" }],
+      select: CANCELLATION_SELECT,
+    }),
+    prisma.jobActivity.findMany({
+      where: { jobId: params.jobId },
+      orderBy: [{ createdAt: "desc" }],
+      take: 100,
+      select: ACTIVITY_SELECT,
+    }),
+    prisma.jobReview.findMany({
+      where: { jobId: params.jobId },
+      orderBy: [{ createdAt: "desc" }],
+      select: REVIEW_SELECT,
+    }),
+  ]);
 
   if (
     !jobRow ||
@@ -541,30 +680,6 @@ export async function getJobDetails(params: { jobId: string; auth: AuthContext }
   ) {
     throw new AppError(404, "JOB_NOT_FOUND", "Job not found");
   }
-
-  const [submissions, cancellations, activities, reviews] = await Promise.all([
-    prisma.jobSubmission.findMany({
-      where: { jobId: jobRow.id },
-      orderBy: [{ versionNumber: "desc" }],
-      select: SUBMISSION_SELECT,
-    }),
-    prisma.jobCancellationRequest.findMany({
-      where: { jobId: jobRow.id },
-      orderBy: [{ createdAt: "desc" }],
-      select: CANCELLATION_SELECT,
-    }),
-    prisma.jobActivity.findMany({
-      where: { jobId: jobRow.id },
-      orderBy: [{ createdAt: "desc" }],
-      take: 100,
-      select: ACTIVITY_SELECT,
-    }),
-    prisma.jobReview.findMany({
-      where: { jobId: jobRow.id },
-      orderBy: [{ createdAt: "desc" }],
-      select: REVIEW_SELECT,
-    }),
-  ]);
 
   const serializedReviews = reviews.map(serializeReview);
 

@@ -138,7 +138,9 @@ export function AssignmentForm({ mode, initialRequest }: AssignmentFormProps) {
       });
 
       router.push(`/assignments/${data.request.id}`);
-      router.refresh();
+      if (mode === "edit") {
+        router.refresh();
+      }
     } catch (error) {
       if (error instanceof ApiClientError) {
         const descDetail = error.details?.find((detail) => detail.path === "description");

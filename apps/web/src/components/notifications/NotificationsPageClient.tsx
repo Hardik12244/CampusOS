@@ -13,7 +13,7 @@ import {
   Star,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRealtime } from "@/components/RealtimeProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -66,7 +66,11 @@ function getNotificationVisual(type: NotificationType) {
   }
 }
 
-export function NotificationsPageClient() {
+export function NotificationsPageClient({
+  initialData,
+}: {
+  initialData?: NotificationsListResponse | null;
+}) {
   const router = useRouter();
   const { showToast } = useToast();
   const { unreadNotificationCount, markNotificationRead, markAllNotificationsRead, subscribe } =
@@ -74,16 +78,24 @@ export function NotificationsPageClient() {
 
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [page, setPage] = useState(1);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [hasMore, setHasMore] = useState(false);
-  const [loadedFilterKey, setLoadedFilterKey] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<NotificationItem[]>(
+    initialData?.notifications ?? [],
+  );
+  const [hasMore, setHasMore] = useState(initialData?.pagination.hasMore ?? false);
+  const [loadedFilterKey, setLoadedFilterKey] = useState<string | null>(initialData ? "all" : null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [markingAll, setMarkingAll] = useState(false);
+  const skipInitialFetchRef = useRef(Boolean(initialData));
 
   const filterKey = unreadOnly ? "unread" : "all";
   const loading = loadedFilterKey !== filterKey || loadingMore;
 
   useEffect(() => {
+    if (skipInitialFetchRef.current && filterKey === "all") {
+      skipInitialFetchRef.current = false;
+      return;
+    }
+    skipInitialFetchRef.current = false;
     let cancelled = false;
     const params = new URLSearchParams({
       page: "1",

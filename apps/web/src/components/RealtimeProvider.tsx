@@ -73,6 +73,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const listenersRef = useRef<Map<SocketEventName, Set<(payload: unknown) => void>>>(new Map());
   const joinedConversationRef = useRef<string | null>(null);
   const joinedAssignmentRef = useRef<string | null>(null);
+  const hasConnectedOnceRef = useRef(false);
 
   const emitToListeners = useCallback(
     <K extends SocketEventName>(event: K, payload: SocketEventPayloads[K]) => {
@@ -132,9 +133,27 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    hasConnectedOnceRef.current = false;
+
+    const syncInitialRealtime = async () => {
+      setNotificationsLoading(true);
+      try {
+        const [msgRes, notifRes] = await Promise.all([
+          apiRequest<{ unreadCount: number }>("/api/messages/unread-count"),
+          apiRequest<NotificationsListResponse>("/api/notifications?limit=8"),
+        ]);
+        setUnreadMessageCount(msgRes.unreadCount);
+        setRecentNotifications(notifRes.notifications);
+        setUnreadNotificationCount(notifRes.unreadCount);
+      } catch {
+        // Ignore transient network errors
+      } finally {
+        setNotificationsLoading(false);
+      }
+    };
+
     const initialTimer = setTimeout(() => {
-      void refreshUnreadCounts();
-      void refreshNotifications();
+      void syncInitialRealtime();
     }, 0);
 
     const socket = io(publicEnv.NEXT_PUBLIC_API_URL, {
@@ -151,7 +170,11 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       if (joinedAssignmentRef.current) {
         socket.emit("assignment:join", { requestId: joinedAssignmentRef.current });
       }
-      void refreshUnreadCounts();
+      if (hasConnectedOnceRef.current) {
+        void refreshUnreadCounts();
+      } else {
+        hasConnectedOnceRef.current = true;
+      }
     });
 
     socket.on("disconnect", () => {

@@ -14,16 +14,13 @@ interface AgreementDetailPageProps {
 
 export default async function AgreementDetailPage({ params }: AgreementDetailPageProps) {
   const { id } = await params;
-  const auth = await getServerAuth();
+  const [auth, agreementResult] = await Promise.all([getServerAuth(), getServerAgreement(id)]);
 
-  if (!auth) {
+  if (!auth || agreementResult.unauthorized) {
     redirect(`/login?next=${encodeURIComponent(`/agreements/${id}`)}`);
   }
 
-  const { agreement, unauthorized } = await getServerAgreement(id);
-  if (unauthorized) {
-    redirect(`/login?next=${encodeURIComponent(`/agreements/${id}`)}`);
-  }
+  const { agreement } = agreementResult;
   if (!agreement) {
     notFound();
   }

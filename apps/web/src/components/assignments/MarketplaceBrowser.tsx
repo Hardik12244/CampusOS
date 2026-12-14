@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -35,7 +35,13 @@ import { AssignmentCard } from "./AssignmentCard";
 
 const PAGE_SIZE = 12;
 
-export function MarketplaceBrowser({ initialAuth }: { initialAuth: AuthSessionData }) {
+export function MarketplaceBrowser({
+  initialAuth,
+  initialData,
+}: {
+  initialAuth: AuthSessionData;
+  initialData?: AssignmentsListResponse | null;
+}) {
   const memberships = initialAuth.memberships;
 
   const [activeCollegeId, setActiveCollegeId] = useState(memberships[0]?.collegeId ?? "");
@@ -50,17 +56,21 @@ export function MarketplaceBrowser({ initialAuth }: { initialAuth: AuthSessionDa
   const [page, setPage] = useState(1);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
-  const [requests, setRequests] = useState<AssignmentRequestItem[]>([]);
-  const [pagination, setPagination] = useState({
-    total: 0,
-    page: 1,
-    limit: PAGE_SIZE,
-    totalPages: 1,
-    hasMore: false,
-  });
-  const [loading, setLoading] = useState(true);
+  const [requests, setRequests] = useState<AssignmentRequestItem[]>(initialData?.requests ?? []);
+  const [pagination, setPagination] = useState(
+    initialData?.pagination ?? {
+      total: 0,
+      page: 1,
+      limit: PAGE_SIZE,
+      totalPages: 1,
+      hasMore: false,
+    },
+  );
+  const [loading, setLoading] = useState(!initialData);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const skipInitialFetchRef = useRef(Boolean(initialData));
+  const initialCollegeIdRef = useRef(memberships[0]?.collegeId ?? "");
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -114,6 +124,16 @@ export function MarketplaceBrowser({ initialAuth }: { initialAuth: AuthSessionDa
 
   useEffect(() => {
     if (!activeCollegeId) return;
+    if (
+      skipInitialFetchRef.current &&
+      queryString === `sort=newest&page=1&limit=${PAGE_SIZE}` &&
+      activeCollegeId === initialCollegeIdRef.current &&
+      reloadTick === 0
+    ) {
+      skipInitialFetchRef.current = false;
+      return;
+    }
+    skipInitialFetchRef.current = false;
     const controller = new AbortController();
 
     async function loadRequests() {

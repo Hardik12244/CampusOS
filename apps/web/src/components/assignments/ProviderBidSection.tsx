@@ -11,7 +11,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -40,7 +39,6 @@ export function ProviderBidSection({
   currentUserId?: string;
   onBidMutated?: () => void;
 }) {
-  const router = useRouter();
   const { showToast } = useToast();
 
   const isRequestCreator =
@@ -117,7 +115,6 @@ export function ProviderBidSection({
         description: "The requester can now review and compare your bid.",
       });
       onBidMutated?.();
-      router.refresh();
     } catch (error) {
       setFormError(
         error instanceof ApiClientError
@@ -156,7 +153,6 @@ export function ProviderBidSection({
         title: "Proposal updated",
       });
       onBidMutated?.();
-      router.refresh();
     } catch (error) {
       setFormError(
         error instanceof ApiClientError
@@ -189,7 +185,6 @@ export function ProviderBidSection({
         description: "Your withdrawn bid is kept in your bid history.",
       });
       onBidMutated?.();
-      router.refresh();
     } catch (error) {
       showToast({
         tone: "error",

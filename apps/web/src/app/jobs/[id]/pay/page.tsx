@@ -52,14 +52,16 @@ async function getInitialPaymentOverview(
 
 export default async function JobPayPage({ params, searchParams }: JobPayPageProps) {
   const { id } = await params;
-  const resolvedSearch = await searchParams;
-  const auth = await getServerAuth();
+  const [resolvedSearch, auth, initialOverview] = await Promise.all([
+    searchParams,
+    getServerAuth(),
+    getInitialPaymentOverview(id),
+  ]);
 
   if (!auth) {
     redirect(`/login?next=${encodeURIComponent(`/jobs/${id}/pay`)}`);
   }
 
-  const initialOverview = await getInitialPaymentOverview(id);
   const returnedOrderId = resolvedSearch.order_id?.trim() || null;
 
   return (

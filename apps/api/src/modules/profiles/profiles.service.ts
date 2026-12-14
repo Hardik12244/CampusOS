@@ -1,4 +1,4 @@
-import { AccountStatus, CollegeMembershipStatus, getPrismaClient } from "@campus-os/database";
+import { type CollegeMembershipStatus, getPrismaClient } from "@campus-os/database";
 import { AppError } from "../../middleware/errorHandler.js";
 import { deleteAvatarObject, uploadAvatarObject } from "../../services/storage/storage.service.js";
 import { isPrismaUniqueConstraintError } from "../auth/auth.service.js";
@@ -8,91 +8,127 @@ export async function getPublicProfileByUsername(username: string) {
   const prisma = getPrismaClient();
   const normalizedUsername = username.trim().toLowerCase();
 
-  const profile = await prisma.profile.findUnique({
-    where: { username: normalizedUsername },
-    select: {
-      id: true,
-      userId: true,
-      fullName: true,
-      username: true,
-      profileImageUrl: true,
-      bio: true,
-      course: true,
-      branch: true,
-      graduationYear: true,
-      skills: true,
-      interests: true,
-      profileCompletedAt: true,
-      createdAt: true,
-      user: {
-        select: {
-          accountStatus: true,
-          memberships: {
-            where: { status: CollegeMembershipStatus.ACTIVE },
-            orderBy: { createdAt: "asc" },
-            select: {
-              status: true,
-              source: true,
-              verificationStatus: true,
-              college: {
-                select: {
-                  id: true,
-                  name: true,
-                  slug: true,
-                  shortName: true,
-                  logoUrl: true,
-                  city: true,
-                  state: true,
-                },
-              },
-            },
-          },
-        },
-      },
-    },
-  });
+  interface RawProfileRow {
+    id: string;
+    userId: string;
+    fullName: string;
+    username: string;
+    profileImageUrl: string | null;
+    bio: string | null;
+    course: string | null;
+    branch: string | null;
+    graduationYear: number | null;
+    skills: string[];
+    interests: string[];
+    profileCompletedAt: Date | string | null;
+    createdAt: Date | string;
+    colleges: Array<{
+      id: string;
+      name: string;
+      slug: string;
+      shortName: string | null;
+      logoUrl: string | null;
+      city: string | null;
+      state: string | null;
+      status: CollegeMembershipStatus;
+      source: string;
+      verificationStatus: string;
+    }>;
+  }
 
-  if (!profile || profile.user.accountStatus !== AccountStatus.ACTIVE) {
+  const profileRows = await prisma.$queryRaw<RawProfileRow[]>`
+    SELECT
+      p."id",
+      p."userId",
+      p."fullName",
+      p."username",
+      p."profileImageUrl",
+      p."bio",
+      p."course",
+      p."branch",
+      p."graduationYear",
+      p."skills",
+      p."interests",
+      p."profileCompletedAt",
+      p."createdAt",
+      COALESCE(m."colleges", '[]'::json) AS "colleges"
+    FROM "profiles" p
+    INNER JOIN "users" u ON u."id" = p."userId"
+    LEFT JOIN LATERAL (
+      SELECT json_agg(
+        json_build_object(
+          'id', c."id",
+          'name', c."name",
+          'slug', c."slug",
+          'shortName', c."shortName",
+          'logoUrl', c."logoUrl",
+          'city', c."city",
+          'state', c."state",
+          'status', cm."status"::text,
+          'source', cm."source"::text,
+          'verificationStatus', cm."verificationStatus"::text
+        )
+        ORDER BY cm."createdAt" ASC
+      ) AS "colleges"
+      FROM "college_memberships" cm
+      INNER JOIN "colleges" c ON c."id" = cm."collegeId"
+      WHERE cm."userId" = p."userId"
+        AND cm."status" = 'ACTIVE'::"CollegeMembershipStatus"
+    ) m ON TRUE
+    WHERE p."username" = ${normalizedUsername}
+      AND u."accountStatus" = 'ACTIVE'::"AccountStatus"
+    LIMIT 1
+  `;
+
+  const profile = profileRows[0];
+  if (!profile) {
     throw new AppError(404, "PROFILE_NOT_FOUND", "Student profile not found");
   }
 
-  const [reviewAgg, reviewRows] = await Promise.all([
-    prisma.jobReview.aggregate({
-      where: { revieweeId: profile.userId },
-      _avg: { rating: true },
-      _count: { _all: true },
-    }),
-    prisma.jobReview.findMany({
-      where: { revieweeId: profile.userId },
-      orderBy: [{ createdAt: "desc" }],
-      take: 20,
-      select: {
-        id: true,
-        rating: true,
-        comment: true,
-        createdAt: true,
-        job: {
-          select: {
-            id: true,
-            assignmentRequest: {
-              select: { title: true },
-            },
-          },
-        },
-        reviewer: {
-          select: {
-            profile: {
-              select: {
-                fullName: true,
-                username: true,
-                profileImageUrl: true,
-              },
-            },
-          },
-        },
-      },
-    }),
+  interface RawReviewRow {
+    id: string;
+    rating: number;
+    comment: string | null;
+    createdAt: Date | string;
+    jobId: string;
+    assignmentTitle: string;
+    reviewerFullName: string | null;
+    reviewerUsername: string | null;
+    reviewerImageUrl: string | null;
+    averageRating: number | null;
+    reviewCount: number;
+  }
+
+  const [reviewAggRows, reviewRows] = await Promise.all([
+    prisma.$queryRaw<Array<{ avgRating: number | null; reviewCount: number }>>`
+      SELECT
+        AVG("rating")::float8 AS "avgRating",
+        COUNT(*)::int AS "reviewCount"
+      FROM "job_reviews"
+      WHERE "revieweeId" = ${profile.userId}
+    `,
+    prisma.$queryRaw<RawReviewRow[]>`
+      SELECT
+        jr."id",
+        jr."rating",
+        jr."comment",
+        jr."createdAt",
+        ja."id" AS "jobId",
+        ar."title" AS "assignmentTitle",
+        rp."fullName" AS "reviewerFullName",
+        rp."username" AS "reviewerUsername",
+        rp."profileImageUrl" AS "reviewerImageUrl"
+      FROM "job_reviews" jr
+      INNER JOIN "job_agreements" ja ON ja."id" = jr."jobId"
+      INNER JOIN "assignment_requests" ar ON ar."id" = ja."assignmentRequestId"
+      LEFT JOIN "profiles" rp ON rp."userId" = jr."reviewerId"
+      WHERE jr."revieweeId" = ${profile.userId}
+      ORDER BY jr."createdAt" DESC
+      LIMIT 20
+    `,
   ]);
+
+  const agg = reviewAggRows[0] ?? { avgRating: null, reviewCount: 0 };
 
   return {
     id: profile.id,
@@ -104,33 +140,33 @@ export async function getPublicProfileByUsername(username: string) {
     course: profile.course,
     branch: profile.branch,
     graduationYear: profile.graduationYear,
-    skills: profile.skills,
-    interests: profile.interests,
-    profileCompletedAt: profile.profileCompletedAt,
-    createdAt: profile.createdAt,
-    colleges: profile.user.memberships.map((membership) => ({
-      ...membership.college,
-      status: membership.status,
-      source: membership.source,
-      verificationStatus: membership.verificationStatus,
-    })),
+    skills: Array.isArray(profile.skills) ? profile.skills : [],
+    interests: Array.isArray(profile.interests) ? profile.interests : [],
+    profileCompletedAt: profile.profileCompletedAt ? new Date(profile.profileCompletedAt) : null,
+    createdAt: new Date(profile.createdAt),
+    colleges: profile.colleges ?? [],
     ratingSummary: {
-      averageRating:
-        reviewAgg._avg.rating !== null ? Math.round(reviewAgg._avg.rating * 10) / 10 : null,
-      reviewCount: reviewAgg._count._all,
+      averageRating: agg.avgRating !== null ? Math.round(agg.avgRating * 10) / 10 : null,
+      reviewCount: agg.reviewCount ?? 0,
     },
     reviews: reviewRows.map((row) => ({
       id: row.id,
       rating: row.rating,
       comment: row.comment,
-      createdAt: row.createdAt,
-      jobId: row.job.id,
-      assignmentTitle: row.job.assignmentRequest.title,
-      reviewer: row.reviewer.profile ?? {
-        fullName: "CampusOS Student",
-        username: "student",
-        profileImageUrl: null,
-      },
+      createdAt: new Date(row.createdAt),
+      jobId: row.jobId,
+      assignmentTitle: row.assignmentTitle,
+      reviewer: row.reviewerUsername
+        ? {
+            fullName: row.reviewerFullName ?? "CampusOS Student",
+            username: row.reviewerUsername,
+            profileImageUrl: row.reviewerImageUrl,
+          }
+        : {
+            fullName: "CampusOS Student",
+            username: "student",
+            profileImageUrl: null,
+          },
     })),
   };
 }

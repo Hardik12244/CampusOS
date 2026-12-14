@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import {
-  AccountStatus,
+  type AccountStatus,
   CollegeMembershipStatus,
   CollegeRole,
   CollegeVerificationStatus,
@@ -49,67 +49,130 @@ export async function resolveAuthenticatedSessionFromToken(
   const tokenHash = hashToken(rawToken);
   const now = new Date();
 
-  const session = await prisma.session.findUnique({
-    where: { tokenHash },
-    select: {
-      id: true,
-      expiresAt: true,
-      revokedAt: true,
-      lastActiveAt: true,
-      user: {
-        select: {
-          id: true,
-          email: true,
-          passwordHash: true,
-          googleSub: true,
-          emailVerifiedAt: true,
-          accountStatus: true,
-          platformRole: true,
-          createdAt: true,
-          profile: true,
-          memberships: {
-            where: { status: CollegeMembershipStatus.ACTIVE },
-            include: { college: true },
-            orderBy: { createdAt: "asc" },
-          },
-        },
-      },
-    },
-  });
+  interface RawAuthRow {
+    sessionId: string;
+    lastActiveAt: Date | string;
+    userId: string;
+    email: string;
+    hasPassword: boolean;
+    googleLinked: boolean;
+    emailVerifiedAt: Date | string | null;
+    accountStatus: AccountStatus;
+    platformRole: PlatformRole;
+    userCreatedAt: Date | string;
+    profile:
+      | (Omit<Profile, "createdAt" | "updatedAt" | "profileCompletedAt"> & {
+          createdAt: Date | string;
+          updatedAt: Date | string;
+          profileCompletedAt: Date | string | null;
+        })
+      | null;
+    memberships: Array<
+      Omit<CollegeMembership, "createdAt" | "updatedAt" | "verifiedAt" | "removedAt"> & {
+        createdAt: Date | string;
+        updatedAt: Date | string;
+        verifiedAt: Date | string | null;
+        removedAt: Date | string | null;
+        college: Omit<College, "createdAt" | "updatedAt"> & {
+          createdAt: Date | string;
+          updatedAt: Date | string;
+        };
+      }
+    >;
+  }
 
-  if (
-    !session ||
-    session.revokedAt !== null ||
-    session.expiresAt <= now ||
-    session.user.accountStatus !== AccountStatus.ACTIVE ||
-    !session.user.emailVerifiedAt
-  ) {
+  const rows = await prisma.$queryRaw<RawAuthRow[]>`
+    SELECT
+      s."id" AS "sessionId",
+      s."lastActiveAt" AS "lastActiveAt",
+      u."id" AS "userId",
+      u."email" AS "email",
+      (u."passwordHash" IS NOT NULL) AS "hasPassword",
+      (u."googleSub" IS NOT NULL) AS "googleLinked",
+      u."emailVerifiedAt" AS "emailVerifiedAt",
+      u."accountStatus"::text AS "accountStatus",
+      u."platformRole"::text AS "platformRole",
+      u."createdAt" AS "userCreatedAt",
+      to_jsonb(p.*) AS "profile",
+      COALESCE(m."memberships", '[]'::json) AS "memberships"
+    FROM "sessions" s
+    INNER JOIN "users" u ON u."id" = s."userId"
+    LEFT JOIN "profiles" p ON p."userId" = u."id"
+    LEFT JOIN LATERAL (
+      SELECT json_agg(
+        to_jsonb(cm.*) || jsonb_build_object('college', to_jsonb(c.*))
+        ORDER BY cm."createdAt" ASC
+      ) AS "memberships"
+      FROM "college_memberships" cm
+      INNER JOIN "colleges" c ON c."id" = cm."collegeId"
+      WHERE cm."userId" = u."id"
+        AND cm."status" = 'ACTIVE'::"CollegeMembershipStatus"
+    ) m ON TRUE
+    WHERE s."tokenHash" = ${tokenHash}
+      AND s."revokedAt" IS NULL
+      AND s."expiresAt" > ${now}
+      AND u."accountStatus" = 'ACTIVE'::"AccountStatus"
+      AND u."emailVerifiedAt" IS NOT NULL
+    LIMIT 1
+  `;
+
+  const row = rows[0];
+  if (!row) {
     return undefined;
   }
 
-  if (now.getTime() - session.lastActiveAt.getTime() > LAST_ACTIVE_THROTTLE_MS) {
+  const lastActiveAt =
+    row.lastActiveAt instanceof Date ? row.lastActiveAt : new Date(row.lastActiveAt);
+
+  if (now.getTime() - lastActiveAt.getTime() > LAST_ACTIVE_THROTTLE_MS) {
     void prisma.session
       .update({
-        where: { id: session.id },
+        where: { id: row.sessionId },
         data: { lastActiveAt: now },
       })
       .catch(() => undefined);
   }
 
-  return {
-    sessionId: session.id,
-    user: {
-      id: session.user.id,
-      email: session.user.email,
-      emailVerifiedAt: session.user.emailVerifiedAt,
-      accountStatus: session.user.accountStatus,
-      platformRole: session.user.platformRole,
-      hasPassword: Boolean(session.user.passwordHash),
-      googleLinked: Boolean(session.user.googleSub),
-      createdAt: session.user.createdAt,
+  const profile: Profile | null = row.profile
+    ? {
+        ...row.profile,
+        skills: Array.isArray(row.profile.skills) ? row.profile.skills : [],
+        interests: Array.isArray(row.profile.interests) ? row.profile.interests : [],
+        profileCompletedAt: row.profile.profileCompletedAt
+          ? new Date(row.profile.profileCompletedAt)
+          : null,
+        createdAt: new Date(row.profile.createdAt),
+        updatedAt: new Date(row.profile.updatedAt),
+      }
+    : null;
+
+  const memberships: AuthMembership[] = (row.memberships ?? []).map((m) => ({
+    ...m,
+    verifiedAt: m.verifiedAt ? new Date(m.verifiedAt) : null,
+    removedAt: m.removedAt ? new Date(m.removedAt) : null,
+    createdAt: new Date(m.createdAt),
+    updatedAt: new Date(m.updatedAt),
+    college: {
+      ...m.college,
+      createdAt: new Date(m.college.createdAt),
+      updatedAt: new Date(m.college.updatedAt),
     },
-    profile: session.user.profile,
-    memberships: session.user.memberships,
+  }));
+
+  return {
+    sessionId: row.sessionId,
+    user: {
+      id: row.userId,
+      email: row.email,
+      emailVerifiedAt: row.emailVerifiedAt ? new Date(row.emailVerifiedAt) : null,
+      accountStatus: row.accountStatus,
+      platformRole: row.platformRole,
+      hasPassword: Boolean(row.hasPassword),
+      googleLinked: Boolean(row.googleLinked),
+      createdAt: new Date(row.userCreatedAt),
+    },
+    profile,
+    memberships,
   };
 }
 

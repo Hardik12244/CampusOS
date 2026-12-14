@@ -43,7 +43,9 @@ let productConversationResolver: ProductConversationResolver | null = null;
  * Allows the future Buy & Sell module to register product listing lookup and seller
  * authorization without introducing placeholder listing tables in Phase 6.
  */
-export function registerProductConversationResolver(resolver: ProductConversationResolver | null): void {
+export function registerProductConversationResolver(
+  resolver: ProductConversationResolver | null,
+): void {
   productConversationResolver = resolver;
 }
 
@@ -131,9 +133,7 @@ export function buildDirectPairKey(userA: string, userB: string): string {
   return [userA, userB].sort().join(":");
 }
 
-function serializeParticipant(
-  participant: ConversationRow["participants"][number],
-) {
+function serializeParticipant(participant: ConversationRow["participants"][number]) {
   return {
     userId: participant.userId,
     fullName: participant.user.profile?.fullName ?? "CampusOS Student",
@@ -258,6 +258,23 @@ export async function getTotalUnreadMessageCount(userId: string): Promise<number
 async function emitUnreadCountForUser(userId: string): Promise<void> {
   const unreadCount = await getTotalUnreadMessageCount(userId);
   emitToUser(userId, "messaging:unread_count", { unreadCount });
+}
+
+async function assertConversationParticipantId(conversationId: string, userId: string) {
+  const prisma = getPrismaClient();
+  const participant = await prisma.conversationParticipant.findUnique({
+    where: {
+      conversationId_userId: {
+        conversationId,
+        userId,
+      },
+    },
+    select: { id: true },
+  });
+
+  if (!participant) {
+    throw new AppError(404, "CONVERSATION_NOT_FOUND", "Conversation not found");
+  }
 }
 
 async function assertConversationParticipant(conversationId: string, userId: string) {
@@ -690,39 +707,50 @@ export async function listMessages(params: {
   query: ListMessagesQuery;
 }) {
   const prisma = getPrismaClient();
-  const conversation = await assertConversationParticipant(
-    params.conversationId,
-    params.auth.user.id,
-  );
 
-  let cursorCreatedAt: Date | null = null;
-  if (params.query.cursor) {
-    const cursorRow = await prisma.message.findFirst({
+  let conversation: ConversationRow;
+  let rowsPlusOne: MessageRow[];
+
+  if (!params.query.cursor) {
+    [conversation, rowsPlusOne] = await Promise.all([
+      assertConversationParticipant(params.conversationId, params.auth.user.id),
+      prisma.message.findMany({
+        where: {
+          conversationId: params.conversationId,
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: params.query.limit + 1,
+        select: MESSAGE_SELECT,
+      }),
+    ]);
+  } else {
+    const [convRow, cursorRow] = await Promise.all([
+      assertConversationParticipant(params.conversationId, params.auth.user.id),
+      prisma.message.findFirst({
+        where: {
+          id: params.query.cursor,
+          conversationId: params.conversationId,
+        },
+        select: { createdAt: true },
+      }),
+    ]);
+    conversation = convRow;
+    const cursorCreatedAt = cursorRow?.createdAt ?? null;
+    rowsPlusOne = await prisma.message.findMany({
       where: {
-        id: params.query.cursor,
         conversationId: params.conversationId,
+        ...(cursorCreatedAt ? { createdAt: { lt: cursorCreatedAt } } : {}),
       },
-      select: { createdAt: true },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: params.query.limit + 1,
+      select: MESSAGE_SELECT,
     });
-    if (cursorRow) {
-      cursorCreatedAt = cursorRow.createdAt;
-    }
   }
-
-  const rowsPlusOne = await prisma.message.findMany({
-    where: {
-      conversationId: params.conversationId,
-      ...(cursorCreatedAt ? { createdAt: { lt: cursorCreatedAt } } : {}),
-    },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: params.query.limit + 1,
-    select: MESSAGE_SELECT,
-  });
 
   const hasMore = rowsPlusOne.length > params.query.limit;
   const pageRows = hasMore ? rowsPlusOne.slice(0, params.query.limit) : rowsPlusOne;
   const chronological = [...pageRows].reverse();
-  const nextCursor = hasMore ? chronological[0]?.id ?? null : null;
+  const nextCursor = hasMore ? (chronological[0]?.id ?? null) : null;
 
   return {
     conversation: serializeConversation(conversation, params.auth.user.id),
@@ -756,14 +784,14 @@ export async function sendMessage(params: {
     );
   }
 
-  const conversation = await assertConversationParticipant(params.conversationId, senderId);
+  await assertConversationParticipantId(params.conversationId, senderId);
 
   const uploadedAttachments: UploadedMessageAttachmentMetadata[] = [];
 
   try {
     for (const file of params.files) {
       const meta = await uploadMessageAttachmentObject({
-        conversationId: conversation.id,
+        conversationId: params.conversationId,
         buffer: file.buffer,
         originalFilename: file.originalname,
         declaredMimeType: file.mimetype,
@@ -790,7 +818,7 @@ export async function sendMessage(params: {
       const now = new Date();
       const createdMessage = await tx.message.create({
         data: {
-          conversationId: conversation.id,
+          conversationId: params.conversationId,
           senderId,
           type: messageType,
           body: bodyText || null,
@@ -811,41 +839,25 @@ export async function sendMessage(params: {
         select: MESSAGE_SELECT,
       });
 
-      await tx.conversation.update({
-        where: { id: conversation.id },
-        data: {
-          lastMessageId: createdMessage.id,
-          lastMessagePreview: preview,
-          lastMessageAt: createdMessage.createdAt,
-        },
-      });
-
-      await tx.conversationParticipant.updateMany({
-        where: {
-          conversationId: conversation.id,
-          userId: senderId,
-        },
-        data: {
-          unreadCount: 0,
-          lastReadMessageId: createdMessage.id,
-          lastReadAt: now,
-        },
-      });
-
-      await tx.conversationParticipant.updateMany({
-        where: {
-          conversationId: conversation.id,
-          userId: { not: senderId },
-        },
-        data: {
-          unreadCount: { increment: 1 },
-        },
-      });
-
-      const refreshedConversation = await tx.conversation.findUniqueOrThrow({
-        where: { id: conversation.id },
-        select: CONVERSATION_LIST_SELECT,
-      });
+      const [, refreshedConversation] = await Promise.all([
+        tx.$executeRaw`
+          UPDATE "conversation_participants"
+          SET
+            "unreadCount" = CASE WHEN "userId" = ${senderId} THEN 0 ELSE "unreadCount" + 1 END,
+            "lastReadMessageId" = CASE WHEN "userId" = ${senderId} THEN ${createdMessage.id} ELSE "lastReadMessageId" END,
+            "lastReadAt" = CASE WHEN "userId" = ${senderId} THEN ${now} ELSE "lastReadAt" END
+          WHERE "conversationId" = ${params.conversationId}
+        `,
+        tx.conversation.update({
+          where: { id: params.conversationId },
+          data: {
+            lastMessageId: createdMessage.id,
+            lastMessagePreview: preview,
+            lastMessageAt: createdMessage.createdAt,
+          },
+          select: CONVERSATION_LIST_SELECT,
+        }),
+      ]);
 
       return {
         messageRow: createdMessage,
@@ -856,8 +868,8 @@ export async function sendMessage(params: {
     const serializedMessage = serializeMessage(messageRow);
     const senderName = params.auth.profile?.fullName ?? "A classmate";
 
-    emitToConversation(conversation.id, "message:new", {
-      conversationId: conversation.id,
+    emitToConversation(params.conversationId, "message:new", {
+      conversationId: params.conversationId,
       message: serializedMessage,
     });
 
@@ -867,18 +879,31 @@ export async function sendMessage(params: {
         conversation: serializedForUser,
         message: serializedMessage,
       });
-      await emitUnreadCountForUser(participant.userId).catch(() => undefined);
-
-      if (participant.userId !== senderId) {
-        await dispatchNewMessageNotifications({
-          recipientUserId: participant.userId,
-          senderName,
-          conversationId: conversation.id,
-          conversationTitle: serializedForUser.title,
-          messagePreview: preview,
-        }).catch(() => undefined);
-      }
     }
+
+    // Persist in-app notification reliably in parallel for non-sender participants,
+    // while pushing total unread count updates asynchronously without blocking HTTP 201.
+    const recipients = updatedConversation.participants.filter((p) => p.userId !== senderId);
+    if (recipients.length > 0) {
+      await Promise.all(
+        recipients.map((participant) => {
+          const serializedForUser = serializeConversation(updatedConversation, participant.userId);
+          return dispatchNewMessageNotifications({
+            recipientUserId: participant.userId,
+            senderName,
+            conversationId: params.conversationId,
+            conversationTitle: serializedForUser.title,
+            messagePreview: preview,
+          }).catch(() => undefined);
+        }),
+      );
+    }
+
+    void Promise.all(
+      updatedConversation.participants.map((participant) =>
+        emitUnreadCountForUser(participant.userId).catch(() => undefined),
+      ),
+    );
 
     return {
       message: serializedMessage,
@@ -892,10 +917,7 @@ export async function sendMessage(params: {
   }
 }
 
-export async function markConversationRead(params: {
-  auth: AuthContext;
-  conversationId: string;
-}) {
+export async function markConversationRead(params: { auth: AuthContext; conversationId: string }) {
   const prisma = getPrismaClient();
   const userId = params.auth.user.id;
   const conversation = await assertConversationParticipant(params.conversationId, userId);

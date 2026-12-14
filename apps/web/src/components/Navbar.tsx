@@ -64,7 +64,7 @@ export function Navbar() {
 
   return (
     <header className="sticky top-0 z-40 px-4 pt-4 sm:px-6">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 rounded-full border border-[#E7E5E0] bg-white/92 px-3 py-2 shadow-[0_6px_24px_rgba(23,23,23,0.06)] backdrop-blur-md">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 rounded-full border border-[#E7E5E0] bg-white/92 px-3 py-2 shadow-[0_6px_24px_rgba(23,23,23,0.06)] backdrop-blur-md">
         <Link
           href="/"
           className="flex items-center gap-2.5 rounded-full py-1 pl-1.5 pr-3 transition-colors hover:bg-[#F4F3EF]"

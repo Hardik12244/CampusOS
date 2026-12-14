@@ -85,42 +85,40 @@ export async function createAndDispatchNotification(params: {
   });
 
   const serialized = serializeNotification(created);
-  const unreadCount = await getUnreadNotificationCount(params.userId);
 
-  emitToUser(params.userId, "notification:new", {
-    notification: serialized,
-    unreadCount,
-  });
-  emitToUser(params.userId, "notification:unread_count", { unreadCount });
+  void (async () => {
+    const unreadCount = await getUnreadNotificationCount(params.userId);
+    emitToUser(params.userId, "notification:new", {
+      notification: serialized,
+      unreadCount,
+    });
+    emitToUser(params.userId, "notification:unread_count", { unreadCount });
 
-  if (params.email) {
-    const emailSpec = params.email;
-    void prisma.user
-      .findUnique({
+    if (params.email) {
+      const emailSpec = params.email;
+      const user = await prisma.user.findUnique({
         where: { id: params.userId },
         select: { email: true, accountStatus: true, emailVerifiedAt: true },
-      })
-      .then(async (user) => {
-        if (!user || user.accountStatus !== AccountStatus.ACTIVE || !user.emailVerifiedAt) {
-          return;
-        }
-        await sendActivityAlertEmail({
-          to: user.email,
-          subject: emailSpec.subject,
-          heading: emailSpec.heading,
-          body: emailSpec.body,
-          ctaLabel: emailSpec.ctaLabel,
-          actionPath: emailSpec.actionPath,
-        });
-      })
-      .catch((error) => {
-        logger.warn("Failed to dispatch activity notification email", {
-          userId: params.userId,
-          type: params.type,
-          message: error instanceof Error ? error.message : "Unknown error",
-        });
       });
-  }
+      if (!user || user.accountStatus !== AccountStatus.ACTIVE || !user.emailVerifiedAt) {
+        return;
+      }
+      await sendActivityAlertEmail({
+        to: user.email,
+        subject: emailSpec.subject,
+        heading: emailSpec.heading,
+        body: emailSpec.body,
+        ctaLabel: emailSpec.ctaLabel,
+        actionPath: emailSpec.actionPath,
+      });
+    }
+  })().catch((error) => {
+    logger.warn("Failed to dispatch notification socket/email follow-up", {
+      userId: params.userId,
+      type: params.type,
+      message: error instanceof Error ? error.message : "Unknown error",
+    });
+  });
 
   return serialized;
 }
@@ -137,27 +135,48 @@ export async function dispatchNewMessageNotifications(params: {
     params.recipientUserId,
     params.conversationId,
   );
+  const shouldAttemptEmail = !isUserOnline(params.recipientUserId);
 
+  const now = new Date();
+  const dedupCutoff = new Date(now.getTime() - NOTIFICATION_DEDUP_WINDOW_MS);
+  const cooldownCutoff = new Date(now.getTime() - MESSAGE_EMAIL_COOLDOWN_MS);
+
+  const [recentUnread, emailClaim] = await Promise.all([
+    !isActivelyViewing
+      ? prisma.notification.findFirst({
+          where: {
+            userId: params.recipientUserId,
+            type: NotificationType.NEW_MESSAGE,
+            entityType: "CONVERSATION",
+            entityId: params.conversationId,
+            isRead: false,
+            createdAt: { gte: dedupCutoff },
+          },
+          orderBy: { createdAt: "desc" },
+          select: { id: true },
+        })
+      : Promise.resolve(null),
+    shouldAttemptEmail
+      ? prisma.conversationParticipant.updateMany({
+          where: {
+            conversationId: params.conversationId,
+            userId: params.recipientUserId,
+            OR: [{ lastEmailedAt: null }, { lastEmailedAt: { lte: cooldownCutoff } }],
+          },
+          data: {
+            lastEmailedAt: now,
+          },
+        })
+      : Promise.resolve({ count: 0 }),
+  ]);
+
+  let persistedNotification: Notification | null = null;
   if (!isActivelyViewing) {
-    const dedupCutoff = new Date(Date.now() - NOTIFICATION_DEDUP_WINDOW_MS);
-    const recentUnread = await prisma.notification.findFirst({
-      where: {
-        userId: params.recipientUserId,
-        type: NotificationType.NEW_MESSAGE,
-        entityType: "CONVERSATION",
-        entityId: params.conversationId,
-        isRead: false,
-        createdAt: { gte: dedupCutoff },
-      },
-      orderBy: { createdAt: "desc" },
-      select: { id: true },
-    });
-
     const title = `Message from ${params.senderName}`;
     const body = params.messagePreview;
     const actionUrl = `/messages?conversationId=${encodeURIComponent(params.conversationId)}`;
 
-    const notificationRow = recentUnread
+    persistedNotification = recentUnread
       ? await prisma.notification.update({
           where: { id: recentUnread.id },
           data: {
@@ -178,57 +197,43 @@ export async function dispatchNewMessageNotifications(params: {
             entityId: params.conversationId,
           },
         });
-
-    const unreadCount = await getUnreadNotificationCount(params.recipientUserId);
-    const serialized = serializeNotification(notificationRow);
-    emitToUser(params.recipientUserId, "notification:new", {
-      notification: serialized,
-      unreadCount,
-    });
-    emitToUser(params.recipientUserId, "notification:unread_count", { unreadCount });
   }
 
-  if (!isUserOnline(params.recipientUserId)) {
-    const now = new Date();
-    const cooldownCutoff = new Date(now.getTime() - MESSAGE_EMAIL_COOLDOWN_MS);
+  if (persistedNotification || emailClaim.count === 1) {
+    void (async () => {
+      if (persistedNotification) {
+        const unreadCount = await getUnreadNotificationCount(params.recipientUserId);
+        const serialized = serializeNotification(persistedNotification);
+        emitToUser(params.recipientUserId, "notification:new", {
+          notification: serialized,
+          unreadCount,
+        });
+        emitToUser(params.recipientUserId, "notification:unread_count", { unreadCount });
+      }
 
-    const claim = await prisma.conversationParticipant.updateMany({
-      where: {
-        conversationId: params.conversationId,
-        userId: params.recipientUserId,
-        OR: [{ lastEmailedAt: null }, { lastEmailedAt: { lte: cooldownCutoff } }],
-      },
-      data: {
-        lastEmailedAt: now,
-      },
-    });
-
-    if (claim.count === 1) {
-      void prisma.user
-        .findUnique({
+      if (emailClaim.count === 1) {
+        const user = await prisma.user.findUnique({
           where: { id: params.recipientUserId },
           select: { email: true, accountStatus: true, emailVerifiedAt: true },
-        })
-        .then(async (user) => {
-          if (!user || user.accountStatus !== AccountStatus.ACTIVE || !user.emailVerifiedAt) {
-            return;
-          }
-          await sendUnreadMessageEmail({
-            to: user.email,
-            senderName: params.senderName,
-            conversationTitle: params.conversationTitle,
-            messagePreview: params.messagePreview,
-            conversationId: params.conversationId,
-          });
-        })
-        .catch((error) => {
-          logger.warn("Failed to dispatch unread message email", {
-            userId: params.recipientUserId,
-            conversationId: params.conversationId,
-            message: error instanceof Error ? error.message : "Unknown error",
-          });
         });
-    }
+        if (!user || user.accountStatus !== AccountStatus.ACTIVE || !user.emailVerifiedAt) {
+          return;
+        }
+        await sendUnreadMessageEmail({
+          to: user.email,
+          senderName: params.senderName,
+          conversationTitle: params.conversationTitle,
+          messagePreview: params.messagePreview,
+          conversationId: params.conversationId,
+        });
+      }
+    })().catch((error) => {
+      logger.warn("Failed to dispatch unread message notification follow-up", {
+        userId: params.recipientUserId,
+        conversationId: params.conversationId,
+        message: error instanceof Error ? error.message : "Unknown error",
+      });
+    });
   }
 }
 
@@ -239,6 +244,30 @@ export async function listNotifications(params: { userId: string; query: ListNot
     userId: params.userId,
     ...(params.query.unreadOnly ? { isRead: false } : {}),
   };
+
+  if (params.query.unreadOnly) {
+    const [unreadCount, rows] = await Promise.all([
+      getUnreadNotificationCount(params.userId),
+      prisma.notification.findMany({
+        where,
+        orderBy: [{ createdAt: "desc" }],
+        skip: offset,
+        take: params.query.limit,
+      }),
+    ]);
+
+    return {
+      notifications: rows.map(serializeNotification),
+      unreadCount,
+      pagination: {
+        total: unreadCount,
+        page: params.query.page,
+        limit: params.query.limit,
+        totalPages: Math.max(1, Math.ceil(unreadCount / params.query.limit)),
+        hasMore: offset + rows.length < unreadCount,
+      },
+    };
+  }
 
   const [total, unreadCount, rows] = await Promise.all([
     prisma.notification.count({ where }),

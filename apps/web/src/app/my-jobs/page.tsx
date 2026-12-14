@@ -1,13 +1,13 @@
 import { redirect } from "next/navigation";
 import { MyJobsView } from "@/components/assignments/MyJobsView";
-import { getServerAuth } from "@/lib/server-auth";
+import { getServerAuth, getServerInitialMyJobs } from "@/lib/server-auth";
 
 export default async function MyJobsPage() {
-  const auth = await getServerAuth();
+  const [auth, initialData] = await Promise.all([getServerAuth(), getServerInitialMyJobs()]);
 
   if (!auth) {
     redirect("/login?next=/my-jobs");
   }
 
-  return <MyJobsView initialAuth={auth} />;
+  return <MyJobsView initialAuth={auth} initialData={initialData} />;
 }

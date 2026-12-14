@@ -1,5 +1,5 @@
 import http from "node:http";
-import { disconnectDatabase } from "@campus-os/database";
+import { checkDatabaseConnection, disconnectDatabase } from "@campus-os/database";
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
 import { dispatchUpcomingDeadlineReminders } from "./modules/notifications/notifications.service.js";
@@ -83,6 +83,12 @@ server.listen(env.port, () => {
   });
 
   if (env.nodeEnv !== "test") {
+    void checkDatabaseConnection().catch((error) => {
+      logger.warn("Initial database warmup failed", {
+        message: error instanceof Error ? error.message : "Unknown database error",
+      });
+    });
+
     deadlineReminderTimer = setInterval(
       () => {
         void dispatchUpcomingDeadlineReminders(24).catch((error) => {

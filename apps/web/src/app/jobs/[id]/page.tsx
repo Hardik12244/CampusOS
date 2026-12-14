@@ -8,16 +8,13 @@ interface JobDetailsPageProps {
 
 export default async function JobDetailsPage({ params }: JobDetailsPageProps) {
   const { id } = await params;
-  const auth = await getServerAuth();
+  const [auth, jobResult] = await Promise.all([getServerAuth(), getServerJobDetails(id)]);
 
-  if (!auth) {
+  if (!auth || jobResult.unauthorized) {
     redirect(`/login?next=${encodeURIComponent(`/jobs/${id}`)}`);
   }
 
-  const { details, unauthorized } = await getServerJobDetails(id);
-  if (unauthorized) {
-    redirect(`/login?next=${encodeURIComponent(`/jobs/${id}`)}`);
-  }
+  const { details } = jobResult;
   if (!details) {
     notFound();
   }

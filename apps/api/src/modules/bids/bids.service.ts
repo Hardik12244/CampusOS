@@ -403,20 +403,22 @@ export async function listBidsForRequest(params: {
         : params.query.status,
   };
 
-  const total = await prisma.bid.count({ where });
-  const rows = await prisma.bid.findMany({
-    where,
-    orderBy: getBidOrderBy(params.query.sort),
-    skip: offset,
-    take: params.query.limit,
-    select: BID_WITH_PROVIDER_SELECT,
-  });
-  const groupedCounts = await prisma.bid.groupBy({
-    by: ["status"],
-    where: { assignmentRequestId: request.id },
-    _count: { _all: true },
-  });
-  const insights = await computeBidMarketInsights(prisma, request);
+  const [total, rows, groupedCounts, insights] = await Promise.all([
+    prisma.bid.count({ where }),
+    prisma.bid.findMany({
+      where,
+      orderBy: getBidOrderBy(params.query.sort),
+      skip: offset,
+      take: params.query.limit,
+      select: BID_WITH_PROVIDER_SELECT,
+    }),
+    prisma.bid.groupBy({
+      by: ["status"],
+      where: { assignmentRequestId: request.id },
+      _count: { _all: true },
+    }),
+    computeBidMarketInsights(prisma, request),
+  ]);
 
   const counts = {
     pendingCount: 0,
@@ -512,23 +514,73 @@ export async function getPublicBiddingInsights(params: {
   }
 
   const isOwner = request.requesterId === params.auth.user.id;
-  const stats = await computeBidMarketInsights(prisma, request);
 
-  const pendingRows = await prisma.bid.findMany({
-    where: {
-      assignmentRequestId: request.id,
-      status: BidStatus.PENDING,
-    },
-    orderBy: getBidOrderBy(params.query.sort),
-    select: {
-      id: true,
-      providerId: true,
-      proposedPricePaise: true,
-      status: true,
-      createdAt: true,
-      updatedAt: true,
-    },
-  });
+  const [pendingRows, myLatestBid, acceptedRow] = await Promise.all([
+    prisma.bid.findMany({
+      where: {
+        assignmentRequestId: request.id,
+        status: BidStatus.PENDING,
+      },
+      orderBy: getBidOrderBy(params.query.sort),
+      select: {
+        id: true,
+        providerId: true,
+        proposedPricePaise: true,
+        status: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    }),
+    isOwner
+      ? Promise.resolve(null)
+      : prisma.bid.findFirst({
+          where: {
+            assignmentRequestId: request.id,
+            providerId: params.auth.user.id,
+          },
+          orderBy: [{ createdAt: "desc" }],
+          select: {
+            id: true,
+            proposedPricePaise: true,
+            status: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        }),
+    request.status === AssignmentRequestStatus.AWARDED
+      ? prisma.bid.findFirst({
+          where: {
+            assignmentRequestId: request.id,
+            status: BidStatus.ACCEPTED,
+          },
+          select: {
+            id: true,
+            providerId: true,
+            proposedPricePaise: true,
+            acceptedAt: true,
+            createdAt: true,
+          },
+        })
+      : Promise.resolve(null),
+  ]);
+
+  let minBid: number | null = null;
+  let maxBid: number | null = null;
+  let sumBid = 0;
+  for (const row of pendingRows) {
+    if (minBid === null || row.proposedPricePaise < minBid) minBid = row.proposedPricePaise;
+    if (maxBid === null || row.proposedPricePaise > maxBid) maxBid = row.proposedPricePaise;
+    sumBid += row.proposedPricePaise;
+  }
+
+  const stats = {
+    originalBudgetPaise: request.originalBudgetPaise ?? request.budgetPaise,
+    currentBudgetPaise: request.budgetPaise,
+    lowestBidPaise: minBid,
+    highestBidPaise: maxBid,
+    averageBidPaise: pendingRows.length > 0 ? Math.round(sumBid / pendingRows.length) : null,
+    activeBidCount: pendingRows.length,
+  };
 
   const priceSortedActive = [...pendingRows].sort(
     (a, b) =>
@@ -539,55 +591,15 @@ export async function getPublicBiddingInsights(params: {
   );
   const myActiveRow = myActiveIndex >= 0 ? priceSortedActive[myActiveIndex]! : null;
 
-  const myLatestBid = isOwner
-    ? null
-    : await prisma.bid.findFirst({
-        where: {
-          assignmentRequestId: request.id,
-          providerId: params.auth.user.id,
-        },
-        orderBy: [{ createdAt: "desc" }],
-        select: {
-          id: true,
-          proposedPricePaise: true,
-          status: true,
-          createdAt: true,
-          updatedAt: true,
-        },
-      });
-
-  let acceptedBid: {
-    id: string;
-    proposedPricePaise: number;
-    acceptedAt: Date | null;
-    createdAt: Date;
-    isOwnBid: boolean;
-  } | null = null;
-
-  if (request.status === AssignmentRequestStatus.AWARDED) {
-    const acceptedRow = await prisma.bid.findFirst({
-      where: {
-        assignmentRequestId: request.id,
-        status: BidStatus.ACCEPTED,
-      },
-      select: {
-        id: true,
-        providerId: true,
-        proposedPricePaise: true,
-        acceptedAt: true,
-        createdAt: true,
-      },
-    });
-    if (acceptedRow) {
-      acceptedBid = {
+  const acceptedBid = acceptedRow
+    ? {
         id: acceptedRow.id,
         proposedPricePaise: acceptedRow.proposedPricePaise,
         acceptedAt: acceptedRow.acceptedAt,
         createdAt: acceptedRow.createdAt,
         isOwnBid: acceptedRow.providerId === params.auth.user.id,
-      };
-    }
-  }
+      }
+    : null;
 
   return {
     requestId: request.id,
