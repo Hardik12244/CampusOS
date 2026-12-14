@@ -1,33 +1,45 @@
+import crypto from "node:crypto";
 import {
-  AccountStatus,
   CollegeMembershipReportStatus,
   DisputeStatus,
   JobActivityType,
-  JobPaymentState,
+  JobStatus,
   NotificationType,
-  PaymentEventSource,
-  PaymentStatus,
   PlatformRole,
-  Prisma,
+  type Prisma,
   getPrismaClient,
 } from "@campus-os/database";
+import { env } from "../../config/env.js";
 import { hasCollegeAccess, type AuthContext } from "../../middleware/auth.js";
 import { AppError } from "../../middleware/errorHandler.js";
+import { validateAttachmentBuffer } from "../../services/storage/imageValidation.js";
+import {
+  deleteStoredObject,
+  readStoredObject,
+  uploadDisputeEvidenceObject,
+  type UploadedAttachmentMetadata,
+} from "../../services/storage/storage.service.js";
+import type { UploadedFileInput } from "../assignments/assignments.service.js";
 import { postJobSystemMessage } from "../messaging/messaging.service.js";
 import { createAndDispatchNotification } from "../notifications/notifications.service.js";
-import { getConfiguredPaymentModeDb, recordPaymentEvent } from "../payments/paymentState.js";
-import type { CreateDisputeInput, CreateModerationReportInput } from "./disputes.schemas.js";
+import type {
+  CreateDisputeInput,
+  CreateModerationReportInput,
+  RespondDisputeInput,
+} from "./disputes.schemas.js";
 
 const DISPUTE_SELECT = {
   id: true,
   jobId: true,
-  paymentOrderId: true,
   raisedById: true,
   againstUserId: true,
   collegeId: true,
+  reasonCategory: true,
   reason: true,
   evidenceNotes: true,
   evidenceUrls: true,
+  respondentResponse: true,
+  respondedAt: true,
   status: true,
   decision: true,
   adminNotes: true,
@@ -48,12 +60,81 @@ const DISPUTE_SELECT = {
       profile: { select: { fullName: true, username: true, profileImageUrl: true } },
     },
   },
+  evidenceAttachments: {
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      uploadedById: true,
+      originalFilename: true,
+      mimeType: true,
+      sizeBytes: true,
+      createdAt: true,
+    },
+  },
 } satisfies Prisma.DisputeSelect;
+
+async function uploadDisputeFiles(
+  disputeId: string,
+  files: UploadedFileInput[],
+): Promise<UploadedAttachmentMetadata[]> {
+  if (files.length === 0) {
+    return [];
+  }
+  if (files.length > env.attachmentMaxCount) {
+    throw new AppError(
+      400,
+      "TOO_MANY_FILES",
+      `You can attach at most ${env.attachmentMaxCount} evidence files`,
+    );
+  }
+  for (const file of files) {
+    validateAttachmentBuffer(file.buffer, file.mimetype);
+  }
+  const uploaded: UploadedAttachmentMetadata[] = [];
+  try {
+    for (const file of files) {
+      const meta = await uploadDisputeEvidenceObject({
+        disputeId,
+        buffer: file.buffer,
+        originalFilename: file.originalname,
+        declaredMimeType: file.mimetype,
+      });
+      uploaded.push(meta);
+    }
+    return uploaded;
+  } catch (error) {
+    await Promise.all(uploaded.map((u) => deleteStoredObject(u.key).catch(() => undefined)));
+    throw error;
+  }
+}
+
+function formatDispute<
+  T extends {
+    evidenceAttachments: Array<{
+      id: string;
+      uploadedById: string;
+      originalFilename: string;
+      mimeType: string;
+      sizeBytes: number;
+      createdAt: Date;
+    }>;
+    id: string;
+  },
+>(dispute: T) {
+  return {
+    ...dispute,
+    evidenceAttachments: dispute.evidenceAttachments.map((att) => ({
+      ...att,
+      downloadUrl: `/api/disputes/${dispute.id}/evidence/${att.id}`,
+    })),
+  };
+}
 
 export async function createJobDispute(params: {
   jobId: string;
   auth: AuthContext;
   input: CreateDisputeInput;
+  files?: UploadedFileInput[];
 }) {
   const prisma = getPrismaClient();
 
@@ -65,19 +146,7 @@ export async function createJobDispute(params: {
       requesterId: true,
       providerId: true,
       jobStatus: true,
-      paymentState: true,
       assignmentRequest: { select: { title: true, deletedAt: true } },
-      paymentOrders: {
-        orderBy: [{ createdAt: "desc" }],
-        select: {
-          id: true,
-          orderId: true,
-          paymentMode: true,
-          provider: true,
-          status: true,
-          grossAmountPaise: true,
-        },
-      },
     },
   });
 
@@ -91,57 +160,64 @@ export async function createJobDispute(params: {
     throw new AppError(404, "JOB_NOT_FOUND", "Job not found");
   }
 
+  const existingOpen = await prisma.dispute.findFirst({
+    where: {
+      jobId: job.id,
+      status: { in: [DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW] },
+    },
+    select: { id: true },
+  });
+  if (existingOpen) {
+    throw new AppError(
+      409,
+      "DISPUTE_ALREADY_OPEN",
+      "An active dispute is already open on this job",
+    );
+  }
+
   const againstUserId = job.requesterId === params.auth.user.id ? job.providerId : job.requesterId;
+  const disputeId = `dsp_${crypto.randomBytes(12).toString("hex")}`;
+  const uploadedFiles = await uploadDisputeFiles(disputeId, params.files ?? []);
 
-  const activeOrder =
-    job.paymentOrders.find(
-      (o) =>
-        o.status === PaymentStatus.PAID ||
-        o.status === PaymentStatus.PARTIALLY_REFUNDED ||
-        o.status === PaymentStatus.REFUNDED,
-    ) ??
-    job.paymentOrders[0] ??
-    null;
-
-  let disputeId = "";
+  let createdDispute;
   try {
-    disputeId = await prisma.$transaction(async (tx) => {
-      const existingActive = await tx.dispute.findFirst({
-        where: {
-          jobId: job.id,
-          status: { in: [DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW] },
-        },
-        select: { id: true },
-      });
-
-      if (existingActive) {
-        throw new AppError(
-          409,
-          "DISPUTE_ALREADY_ACTIVE",
-          "An active dispute is already open on this job",
-        );
-      }
-
-      const created = await tx.dispute.create({
+    createdDispute = await prisma.$transaction(async (tx) => {
+      const dispute = await tx.dispute.create({
         data: {
+          id: disputeId,
           jobId: job.id,
-          paymentOrderId: activeOrder?.id ?? null,
           raisedById: params.auth.user.id,
           againstUserId,
           collegeId: job.collegeId,
+          reasonCategory: params.input.reasonCategory,
           reason: params.input.reason,
           evidenceNotes: params.input.evidenceNotes ?? null,
           evidenceUrls: params.input.evidenceUrls ?? [],
           status: DisputeStatus.OPEN,
+          ...(uploadedFiles.length > 0
+            ? {
+                evidenceAttachments: {
+                  create: uploadedFiles.map((file) => ({
+                    uploadedById: params.auth.user.id,
+                    originalFilename: file.originalFilename,
+                    storageKey: file.key,
+                    mimeType: file.mimeType,
+                    sizeBytes: file.sizeBytes,
+                  })),
+                },
+              }
+            : {}),
         },
-        select: { id: true },
+        select: DISPUTE_SELECT,
       });
 
+      const now = new Date();
       await tx.jobAgreement.update({
         where: { id: job.id },
         data: {
-          paymentState: JobPaymentState.DISPUTED,
-          lastActivityAt: new Date(),
+          preDisputeJobStatus: job.jobStatus === JobStatus.DISPUTED ? undefined : job.jobStatus,
+          jobStatus: JobStatus.DISPUTED,
+          lastActivityAt: now,
         },
       });
 
@@ -150,59 +226,24 @@ export async function createJobDispute(params: {
           jobId: job.id,
           actorId: params.auth.user.id,
           type: JobActivityType.DISPUTE_OPENED,
-          message: params.input.reason,
+          message: `Dispute opened (${params.input.reasonCategory}): ${params.input.reason}`,
           metadata: {
-            disputeId: created.id,
-            againstUserId,
-            paymentOrderId: activeOrder?.id ?? null,
+            disputeId: dispute.id,
+            reasonCategory: params.input.reasonCategory,
+            previousJobStatus: job.jobStatus,
+            evidenceCount: uploadedFiles.length,
           },
         },
       });
 
-      await recordPaymentEvent(tx, {
-        jobId: job.id,
-        paymentOrderId: activeOrder?.id ?? null,
-        disputeId: created.id,
-        paymentMode: activeOrder?.paymentMode ?? getConfiguredPaymentModeDb(),
-        provider: activeOrder?.provider,
-        eventType: "DISPUTE_OPENED",
-        source: PaymentEventSource.USER,
-        previousState: job.paymentState,
-        nextState: JobPaymentState.DISPUTED,
-        amountPaise: activeOrder?.grossAmountPaise ?? null,
-        actorId: params.auth.user.id,
-        message: "Dispute opened — payout split/settlement paused pending administrator review",
-        metadata: { reason: params.input.reason },
-      });
-
-      return created.id;
+      return dispute;
     });
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      throw new AppError(
-        409,
-        "DISPUTE_ALREADY_ACTIVE",
-        "An active dispute is already open on this job",
-      );
-    }
+    await Promise.all(uploadedFiles.map((f) => deleteStoredObject(f.key).catch(() => undefined)));
     throw error;
   }
 
-  const dispute = await prisma.dispute.findUniqueOrThrow({
-    where: { id: disputeId },
-    select: DISPUTE_SELECT,
-  });
-
-  const actorName = params.auth.profile?.fullName ?? "A participant";
-  const adminUsers = await prisma.user.findMany({
-    where: {
-      platformRole: PlatformRole.PLATFORM_ADMIN,
-      accountStatus: AccountStatus.ACTIVE,
-      emailVerifiedAt: { not: null },
-    },
-    select: { id: true },
-    take: 25,
-  });
+  const formatted = formatDispute(createdDispute);
 
   await Promise.allSettled([
     postJobSystemMessage({
@@ -210,34 +251,200 @@ export async function createJobDispute(params: {
       collegeId: job.collegeId,
       requesterId: job.requesterId,
       providerId: job.providerId,
-      body: `${actorName} opened a dispute on this job. Settlements are paused until an admin resolves it.`,
-      metadata: { event: JobActivityType.DISPUTE_OPENED, disputeId: dispute.id },
+      body: `A dispute (${params.input.reasonCategory}) was opened on this job. Job completion and cancellation are paused until reviewed. Note: raising a dispute does not automatically assign fault.`,
+      metadata: { event: JobActivityType.DISPUTE_OPENED, disputeId: formatted.id },
     }),
     createAndDispatchNotification({
       userId: againstUserId,
       type: NotificationType.DISPUTE_OPENED,
-      title: "Dispute opened on job",
-      body: `${actorName} opened a dispute on "${job.assignmentRequest.title}".`,
+      title: "Dispute opened — response requested",
+      body: `A dispute was opened on "${job.assignmentRequest.title}". You can submit your response and supporting evidence on the job page.`,
       actionUrl: `/jobs/${job.id}`,
-      entityType: "DISPUTE",
-      entityId: dispute.id,
+      entityType: "JOB",
+      entityId: job.id,
     }),
-    ...adminUsers
-      .filter((admin) => admin.id !== params.auth.user.id && admin.id !== againstUserId)
-      .map((admin) =>
-        createAndDispatchNotification({
-          userId: admin.id,
-          type: NotificationType.DISPUTE_OPENED,
-          title: "New marketplace dispute requires review",
-          body: `${actorName} raised a dispute on "${job.assignmentRequest.title}".`,
-          actionUrl: `/admin?tab=disputes`,
-          entityType: "DISPUTE",
-          entityId: dispute.id,
-        }),
-      ),
   ]);
 
-  return { dispute };
+  return { dispute: formatted };
+}
+
+export async function respondToDispute(params: {
+  disputeId: string;
+  auth: AuthContext;
+  input: RespondDisputeInput;
+  files?: UploadedFileInput[];
+}) {
+  const prisma = getPrismaClient();
+
+  const existing = await prisma.dispute.findUnique({
+    where: { id: params.disputeId },
+    select: {
+      id: true,
+      jobId: true,
+      raisedById: true,
+      againstUserId: true,
+      collegeId: true,
+      status: true,
+      job: {
+        select: {
+          id: true,
+          collegeId: true,
+          requesterId: true,
+          providerId: true,
+          assignmentRequest: { select: { title: true, deletedAt: true } },
+        },
+      },
+    },
+  });
+
+  if (!existing || existing.job.assignmentRequest.deletedAt !== null) {
+    throw new AppError(404, "DISPUTE_NOT_FOUND", "Dispute not found");
+  }
+
+  if (existing.againstUserId !== params.auth.user.id) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Only the respondent participant can submit the counterparty response to this dispute",
+    );
+  }
+
+  if (existing.status !== DisputeStatus.OPEN && existing.status !== DisputeStatus.UNDER_REVIEW) {
+    throw new AppError(
+      409,
+      "DISPUTE_CLOSED",
+      "Responses cannot be submitted after a dispute is resolved or dismissed",
+    );
+  }
+
+  const uploadedFiles = await uploadDisputeFiles(existing.id, params.files ?? []);
+
+  let updated;
+  try {
+    updated = await prisma.$transaction(async (tx) => {
+      const now = new Date();
+      const row = await tx.dispute.update({
+        where: { id: existing.id },
+        data: {
+          respondentResponse: params.input.response,
+          respondedAt: now,
+          ...(uploadedFiles.length > 0
+            ? {
+                evidenceAttachments: {
+                  create: uploadedFiles.map((file) => ({
+                    uploadedById: params.auth.user.id,
+                    originalFilename: file.originalFilename,
+                    storageKey: file.key,
+                    mimeType: file.mimeType,
+                    sizeBytes: file.sizeBytes,
+                  })),
+                },
+              }
+            : {}),
+        },
+        select: DISPUTE_SELECT,
+      });
+
+      await tx.jobAgreement.update({
+        where: { id: existing.jobId },
+        data: { lastActivityAt: now },
+      });
+
+      await tx.jobActivity.create({
+        data: {
+          jobId: existing.jobId,
+          actorId: params.auth.user.id,
+          type: JobActivityType.DISPUTE_RESPONSE_ADDED,
+          message: `Respondent submitted an explanation for dispute ${existing.id}`,
+          metadata: { disputeId: existing.id, evidenceCount: uploadedFiles.length },
+        },
+      });
+
+      return row;
+    });
+  } catch (error) {
+    await Promise.all(uploadedFiles.map((f) => deleteStoredObject(f.key).catch(() => undefined)));
+    throw error;
+  }
+
+  const formatted = formatDispute(updated);
+
+  await Promise.allSettled([
+    postJobSystemMessage({
+      jobId: existing.job.id,
+      collegeId: existing.job.collegeId,
+      requesterId: existing.job.requesterId,
+      providerId: existing.job.providerId,
+      body: "The other participant submitted a formal response and evidence to the open dispute.",
+      metadata: { event: JobActivityType.DISPUTE_RESPONSE_ADDED, disputeId: existing.id },
+    }),
+    createAndDispatchNotification({
+      userId: existing.raisedById,
+      type: NotificationType.DISPUTE_RESPONSE_ADDED,
+      title: "Dispute response submitted",
+      body: `The other participant responded to the dispute on "${existing.job.assignmentRequest.title}".`,
+      actionUrl: `/jobs/${existing.job.id}`,
+      entityType: "JOB",
+      entityId: existing.job.id,
+    }),
+  ]);
+
+  return { dispute: formatted };
+}
+
+export async function getDisputeEvidenceForDownload(params: {
+  disputeId: string;
+  attachmentId: string;
+  auth: AuthContext;
+}) {
+  const prisma = getPrismaClient();
+
+  const attachment = await prisma.disputeEvidenceAttachment.findFirst({
+    where: {
+      id: params.attachmentId,
+      disputeId: params.disputeId,
+    },
+    select: {
+      storageKey: true,
+      originalFilename: true,
+      mimeType: true,
+      dispute: {
+        select: {
+          collegeId: true,
+          job: {
+            select: {
+              requesterId: true,
+              providerId: true,
+              assignmentRequest: { select: { deletedAt: true } },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!attachment || attachment.dispute.job.assignmentRequest.deletedAt !== null) {
+    throw new AppError(404, "EVIDENCE_NOT_FOUND", "Dispute evidence attachment not found");
+  }
+
+  const isAdmin = params.auth.user.platformRole === PlatformRole.PLATFORM_ADMIN;
+  const isParticipant =
+    attachment.dispute.job.requesterId === params.auth.user.id ||
+    attachment.dispute.job.providerId === params.auth.user.id;
+
+  if (
+    !isAdmin &&
+    (!isParticipant || !hasCollegeAccess(params.auth, attachment.dispute.collegeId))
+  ) {
+    throw new AppError(404, "EVIDENCE_NOT_FOUND", "Dispute evidence attachment not found");
+  }
+
+  const buffer = await readStoredObject(attachment.storageKey);
+  return {
+    buffer,
+    originalFilename: attachment.originalFilename,
+    mimeType: attachment.mimeType,
+  };
 }
 
 export async function listJobDisputes(params: { jobId: string; auth: AuthContext }) {
@@ -270,7 +477,7 @@ export async function listJobDisputes(params: { jobId: string; auth: AuthContext
     select: DISPUTE_SELECT,
   });
 
-  return { disputes };
+  return { disputes: disputes.map(formatDispute) };
 }
 
 export async function createModerationReport(params: {

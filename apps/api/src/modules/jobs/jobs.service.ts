@@ -1,12 +1,14 @@
 import {
+  AmendmentStatus,
   AssignmentRequestStatus,
   CancellationRequestStatus,
   CollegeRole,
+  DirectPaymentMethod,
   DisputeStatus,
+  HandoverParticipantRole,
   JobActivityType,
   JobStatus,
   NotificationType,
-  PaymentStatus,
   PlatformRole,
   Prisma,
   getPrismaClient,
@@ -23,14 +25,17 @@ import {
 import type { UploadedFileInput } from "../assignments/assignments.service.js";
 import { postJobSystemMessage } from "../messaging/messaging.service.js";
 import { createAndDispatchNotification } from "../notifications/notifications.service.js";
-import { syncJobPaymentState } from "../payments/paymentState.js";
 import type {
+  ConfirmHandoverInput,
   CreateJobReviewInput,
   InitiateCancellationInput,
   ListJobActivitiesQuery,
   ListJobSubmissionsQuery,
   ListMyJobsQuery,
+  ProposeAmendmentInput,
   RequestRevisionInput,
+  RespondAmendmentInput,
+  ScheduleHandoverInput,
   SubmitDeliverableInput,
 } from "./jobs.schemas.js";
 
@@ -55,7 +60,10 @@ const JOB_LIST_SELECT = {
   agreedDeadline: true,
   status: true,
   jobStatus: true,
-  paymentState: true,
+  handoverMethod: true,
+  handoverLocation: true,
+  handoverScheduledAt: true,
+  readyForHandoverAt: true,
   startedAt: true,
   submittedAt: true,
   completedAt: true,
@@ -94,7 +102,57 @@ const JOB_LIST_SELECT = {
   provider: {
     select: {
       id: true,
-      profile: { select: PUBLIC_PROFILE_SELECT },
+      profile: {
+        select: {
+          ...PUBLIC_PROFILE_SELECT,
+          upiId: true,
+          upiQrUrl: true,
+          upiVisibility: true,
+        },
+      },
+    },
+  },
+  handoverConfirmations: {
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      userId: true,
+      role: true,
+      paymentMethod: true,
+      agreedAmountPaise: true,
+      handoverConfirmedAt: true,
+      paymentConfirmedAt: true,
+      note: true,
+      createdAt: true,
+    },
+  },
+  amendments: {
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      jobId: true,
+      proposedById: true,
+      proposedPricePaise: true,
+      proposedDeadline: true,
+      proposedConditions: true,
+      reason: true,
+      status: true,
+      respondedById: true,
+      responseNote: true,
+      respondedAt: true,
+      createdAt: true,
+      proposedBy: {
+        select: {
+          id: true,
+          profile: { select: PUBLIC_PROFILE_SELECT },
+        },
+      },
+      respondedBy: {
+        select: {
+          id: true,
+          profile: { select: PUBLIC_PROFILE_SELECT },
+        },
+      },
     },
   },
   cancellationRequests: {
@@ -126,9 +184,16 @@ const JOB_SUMMARY_SELECT = {
   collegeId: true,
   agreedPricePaise: true,
   agreedDeadline: true,
+  requirementsSnapshot: true,
+  additionalConditions: true,
   status: true,
   jobStatus: true,
-  paymentState: true,
+  preDisputeJobStatus: true,
+  handoverMethod: true,
+  handoverLocation: true,
+  handoverScheduledAt: true,
+  handoverNotes: true,
+  readyForHandoverAt: true,
   startedAt: true,
   submittedAt: true,
   completedAt: true,
@@ -188,7 +253,57 @@ const JOB_SUMMARY_SELECT = {
   provider: {
     select: {
       id: true,
-      profile: { select: PUBLIC_PROFILE_SELECT },
+      profile: {
+        select: {
+          ...PUBLIC_PROFILE_SELECT,
+          upiId: true,
+          upiQrUrl: true,
+          upiVisibility: true,
+        },
+      },
+    },
+  },
+  handoverConfirmations: {
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      userId: true,
+      role: true,
+      paymentMethod: true,
+      agreedAmountPaise: true,
+      handoverConfirmedAt: true,
+      paymentConfirmedAt: true,
+      note: true,
+      createdAt: true,
+    },
+  },
+  amendments: {
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      jobId: true,
+      proposedById: true,
+      proposedPricePaise: true,
+      proposedDeadline: true,
+      proposedConditions: true,
+      reason: true,
+      status: true,
+      respondedById: true,
+      responseNote: true,
+      respondedAt: true,
+      createdAt: true,
+      proposedBy: {
+        select: {
+          id: true,
+          profile: { select: PUBLIC_PROFILE_SELECT },
+        },
+      },
+      respondedBy: {
+        select: {
+          id: true,
+          profile: { select: PUBLIC_PROFILE_SELECT },
+        },
+      },
     },
   },
   cancellationRequests: {
@@ -360,7 +475,10 @@ function serializeJobListSummary(row: JobListRow, currentUserId: string) {
     agreedPricePaise: row.agreedPricePaise,
     agreedDeadline: row.agreedDeadline,
     jobStatus: row.jobStatus,
-    paymentState: row.paymentState,
+    handoverMethod: row.handoverMethod,
+    handoverLocation: row.handoverLocation,
+    handoverScheduledAt: row.handoverScheduledAt,
+    readyForHandoverAt: row.readyForHandoverAt,
     startedAt: row.startedAt,
     submittedAt: row.submittedAt,
     completedAt: row.completedAt,
@@ -401,8 +519,37 @@ function serializeJobSummary(row: JobSummaryRow, currentUserId: string) {
     collegeId: row.collegeId,
     agreedPricePaise: row.agreedPricePaise,
     agreedDeadline: row.agreedDeadline,
+    requirementsSnapshot: row.requirementsSnapshot ?? row.assignmentRequest.description,
+    additionalConditions: row.additionalConditions ?? row.assignmentRequest.additionalInstructions,
     jobStatus: row.jobStatus,
-    paymentState: row.paymentState,
+    preDisputeJobStatus: row.preDisputeJobStatus,
+    handoverMethod: row.handoverMethod,
+    handoverLocation: row.handoverLocation,
+    handoverScheduledAt: row.handoverScheduledAt,
+    handoverNotes: row.handoverNotes,
+    readyForHandoverAt: row.readyForHandoverAt,
+    handoverConfirmations: row.handoverConfirmations,
+    amendments: row.amendments.map((amendment) => ({
+      id: amendment.id,
+      jobId: amendment.jobId,
+      proposedById: amendment.proposedById,
+      proposedPricePaise: amendment.proposedPricePaise,
+      proposedDeadline: amendment.proposedDeadline,
+      proposedConditions: amendment.proposedConditions,
+      reason: amendment.reason,
+      status: amendment.status,
+      respondedById: amendment.respondedById,
+      responseNote: amendment.responseNote,
+      respondedAt: amendment.respondedAt,
+      createdAt: amendment.createdAt,
+      proposedBy: formatPublicUser(amendment.proposedBy.profile),
+      respondedBy: amendment.respondedBy ? formatPublicUser(amendment.respondedBy.profile) : null,
+    })),
+    providerUpi: {
+      upiId: row.provider.profile?.upiId ?? null,
+      upiQrUrl: row.provider.profile?.upiQrUrl ?? null,
+      upiVisibility: row.provider.profile?.upiVisibility ?? "JOB_PARTICIPANTS_ONLY",
+    },
     startedAt: row.startedAt,
     submittedAt: row.submittedAt,
     completedAt: row.completedAt,
@@ -737,8 +884,6 @@ export async function startWork(params: { jobId: string; auth: AuthContext }) {
         message: "Provider started working on the assignment",
       },
     });
-
-    await syncJobPaymentState(tx, job.id);
   });
 
   const refreshed = await prisma.jobAgreement.findUniqueOrThrow({
@@ -884,8 +1029,6 @@ export async function submitDeliverable(params: {
             },
           },
         });
-
-        await syncJobPaymentState(tx, job.id);
 
         return submission.id;
       },
@@ -1084,8 +1227,6 @@ export async function requestRevision(params: {
       },
     });
 
-    await syncJobPaymentState(tx, job.id);
-
     return latestSubmission.id;
   });
 
@@ -1143,133 +1284,22 @@ export async function requestRevision(params: {
 
 export async function approveFinalDelivery(params: { jobId: string; auth: AuthContext }) {
   const prisma = getPrismaClient();
-
-  await prisma.$transaction(async (tx) => {
-    const job = await lockAuthorizedJob(tx, params.jobId, params.auth);
-
-    if (job.requesterId !== params.auth.user.id) {
-      throw new AppError(403, "FORBIDDEN", "Only the requester can approve the final delivery");
-    }
-
-    if (job.jobStatus !== JobStatus.SUBMITTED) {
-      throw new AppError(
-        409,
-        "INVALID_JOB_TRANSITION",
-        `Final delivery can only be approved after submission (current status: ${job.jobStatus})`,
-      );
-    }
-
-    const activeDispute = await tx.dispute.findFirst({
-      where: {
-        jobId: job.id,
-        status: { in: [DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW] },
-      },
-      select: { id: true },
-    });
-    if (activeDispute) {
-      throw new AppError(
-        409,
-        "JOB_DISPUTED",
-        "Final delivery cannot be approved while an active dispute is open on this job",
-      );
-    }
-
-    const jobOrders = await tx.jobPaymentOrder.findMany({
-      where: { jobId: job.id },
-      select: { id: true, status: true },
-    });
-    if (jobOrders.length > 0) {
-      const hasVerifiedPaidOrder = jobOrders.some(
-        (order) =>
-          order.status === PaymentStatus.PAID ||
-          order.status === PaymentStatus.PARTIALLY_REFUNDED ||
-          order.status === PaymentStatus.REFUNDED,
-      );
-      if (!hasVerifiedPaidOrder) {
-        throw new AppError(
-          409,
-          "PAYMENT_VERIFICATION_REQUIRED",
-          "Client payment must be verified as PAID before approving final delivery",
-        );
-      }
-    }
-
-    const latestSubmission = await tx.jobSubmission.findFirst({
-      where: { jobId: job.id },
-      orderBy: { versionNumber: "desc" },
-      select: { id: true, versionNumber: true },
-    });
-
-    if (!latestSubmission) {
-      throw new AppError(409, "NO_SUBMISSION_FOUND", "No deliverable submission found to approve");
-    }
-
-    const now = new Date();
-    const updated = await tx.jobAgreement.updateMany({
-      where: { id: job.id, jobStatus: JobStatus.SUBMITTED },
-      data: {
-        jobStatus: JobStatus.COMPLETED,
-        completedAt: now,
-        approvedById: params.auth.user.id,
-        lastActivityAt: now,
-      },
-    });
-
-    if (updated.count !== 1) {
-      throw new AppError(409, "INVALID_JOB_TRANSITION", "Job could not be approved");
-    }
-
-    await tx.jobActivity.create({
-      data: {
-        jobId: job.id,
-        actorId: params.auth.user.id,
-        type: JobActivityType.DELIVERY_APPROVED,
-        message: `Final delivery (v${latestSubmission.versionNumber}) approved and job completed`,
-        metadata: {
-          submissionId: latestSubmission.id,
-          versionNumber: latestSubmission.versionNumber,
-        },
-      },
-    });
-
-    await syncJobPaymentState(tx, job.id);
-  });
-
-  const jobRow = await prisma.jobAgreement.findUniqueOrThrow({
+  const row = await prisma.jobAgreement.findUnique({
     where: { id: params.jobId },
-    select: JOB_SUMMARY_SELECT,
+    select: { requesterId: true, handoverMethod: true },
   });
-
-  const job = serializeJobSummary(jobRow, params.auth.user.id);
-
-  await Promise.allSettled([
-    postJobSystemMessage({
-      jobId: job.id,
-      collegeId: job.collegeId,
-      requesterId: job.requesterId,
-      providerId: job.providerId,
-      body: `${job.requester.fullName} approved the final delivery and marked this job completed.`,
-      metadata: { event: JobActivityType.DELIVERY_APPROVED, jobId: job.id },
-    }),
-    createAndDispatchNotification({
-      userId: job.providerId,
-      type: NotificationType.JOB_COMPLETED,
-      title: "Job approved & completed!",
-      body: `${job.requester.fullName} approved final delivery on "${job.assignmentRequest.title}".`,
-      actionUrl: `/jobs/${job.id}`,
-      entityType: "JOB",
-      entityId: job.id,
-      email: {
-        subject: `Final delivery approved: "${job.assignmentRequest.title}"`,
-        heading: "Final delivery approved on CampusOS",
-        body: `${job.requester.fullName} approved your final submission and completed "${job.assignmentRequest.title}". You can now leave a review.`,
-        ctaLabel: "View completed job",
-        actionPath: `/jobs/${job.id}`,
-      },
-    }),
-  ]);
-
-  return job;
+  if (row && row.requesterId !== params.auth.user.id) {
+    throw new AppError(403, "FORBIDDEN", "Only the requester can approve the final delivery");
+  }
+  const result = await confirmHandoverAndPayment({
+    jobId: params.jobId,
+    auth: params.auth,
+    input: {
+      paymentMethod: row?.handoverMethod ?? DirectPaymentMethod.CASH,
+      note: "Final delivery inspected & requester handover confirmed",
+    },
+  });
+  return result.job;
 }
 
 export async function initiateCancellation(params: {
@@ -1287,8 +1317,31 @@ export async function initiateCancellation(params: {
         throw new AppError(409, "JOB_COMPLETED", "Completed jobs cannot be cancelled");
       }
 
+      if (job.jobStatus === JobStatus.DISPUTED) {
+        throw new AppError(
+          409,
+          "JOB_DISPUTED",
+          "Disputed jobs cannot be silently cancelled; wait for administrator review",
+        );
+      }
+
       if (job.jobStatus === JobStatus.CANCELLED) {
         throw new AppError(409, "JOB_ALREADY_CANCELLED", "This job is already cancelled");
+      }
+
+      const activeDispute = await tx.dispute.findFirst({
+        where: {
+          jobId: job.id,
+          status: { in: [DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW] },
+        },
+        select: { id: true },
+      });
+      if (activeDispute) {
+        throw new AppError(
+          409,
+          "JOB_DISPUTED",
+          "Cannot initiate cancellation while a dispute is active on this job",
+        );
       }
 
       const existingPending = await tx.jobCancellationRequest.findFirst({
@@ -1414,6 +1467,14 @@ export async function acceptCancellation(params: {
       throw new AppError(409, "JOB_COMPLETED", "Completed jobs cannot be cancelled");
     }
 
+    if (job.jobStatus === JobStatus.DISPUTED) {
+      throw new AppError(
+        409,
+        "JOB_DISPUTED",
+        "Disputed jobs cannot be silently cancelled; wait for administrator review",
+      );
+    }
+
     if (job.jobStatus === JobStatus.CANCELLED) {
       throw new AppError(409, "JOB_ALREADY_CANCELLED", "This job is already cancelled");
     }
@@ -1488,8 +1549,6 @@ export async function acceptCancellation(params: {
         },
       },
     });
-
-    await syncJobPaymentState(tx, job.id);
   });
 
   const [cancellationRow, jobRow] = await Promise.all([
@@ -1847,5 +1906,669 @@ export async function listJobReviews(params: { jobId: string; auth: AuthContext 
   return {
     reviews,
     myReview: reviews.find((r) => r.reviewerId === params.auth.user.id) ?? null,
+  };
+}
+
+export async function markReadyForHandover(params: {
+  jobId: string;
+  auth: AuthContext;
+  note?: string;
+}) {
+  const prisma = getPrismaClient();
+
+  await prisma.$transaction(async (tx) => {
+    const job = await lockAuthorizedJob(tx, params.jobId, params.auth);
+
+    if (job.providerId !== params.auth.user.id) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        "Only the assigned maker/provider can mark this assignment ready for handover",
+      );
+    }
+
+    if (
+      job.jobStatus !== JobStatus.IN_PROGRESS &&
+      job.jobStatus !== JobStatus.REVISION_REQUESTED &&
+      job.jobStatus !== JobStatus.SUBMITTED
+    ) {
+      throw new AppError(
+        409,
+        "INVALID_JOB_TRANSITION",
+        `Cannot mark ready for handover while job status is ${job.jobStatus}`,
+      );
+    }
+
+    const activeDispute = await tx.dispute.findFirst({
+      where: {
+        jobId: job.id,
+        status: { in: [DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW] },
+      },
+      select: { id: true },
+    });
+    if (activeDispute) {
+      throw new AppError(
+        409,
+        "JOB_DISPUTED",
+        "Cannot mark ready for handover while an active dispute is open",
+      );
+    }
+
+    const now = new Date();
+    await tx.jobAgreement.update({
+      where: { id: job.id },
+      data: {
+        jobStatus: JobStatus.SUBMITTED,
+        readyForHandoverAt: now,
+        submittedAt: now,
+        lastActivityAt: now,
+      },
+    });
+
+    await tx.jobActivity.create({
+      data: {
+        jobId: job.id,
+        actorId: params.auth.user.id,
+        type: JobActivityType.READY_FOR_HANDOVER,
+        message:
+          params.note?.trim() ||
+          "Maker marked the physical/handwritten assignment ready for handover",
+      },
+    });
+  });
+
+  const jobRow = await prisma.jobAgreement.findUniqueOrThrow({
+    where: { id: params.jobId },
+    select: JOB_SUMMARY_SELECT,
+  });
+  const job = serializeJobSummary(jobRow, params.auth.user.id);
+
+  await Promise.allSettled([
+    postJobSystemMessage({
+      jobId: job.id,
+      collegeId: job.collegeId,
+      requesterId: job.requesterId,
+      providerId: job.providerId,
+      body: `${job.provider.fullName} marked "${job.assignmentRequest.title}" ready for in-person handover.`,
+      metadata: { event: JobActivityType.READY_FOR_HANDOVER, jobId: job.id },
+    }),
+    createAndDispatchNotification({
+      userId: job.requesterId,
+      type: NotificationType.READY_FOR_HANDOVER,
+      title: "Ready for handover",
+      body: `${job.provider.fullName} marked "${job.assignmentRequest.title}" ready for pickup & inspection.`,
+      actionUrl: `/jobs/${job.id}`,
+      entityType: "JOB",
+      entityId: job.id,
+    }),
+  ]);
+
+  return job;
+}
+
+export async function scheduleHandover(params: {
+  jobId: string;
+  auth: AuthContext;
+  input: ScheduleHandoverInput;
+}) {
+  const prisma = getPrismaClient();
+
+  if (params.input.handoverScheduledAt.getTime() < Date.now() - 10 * 60 * 1000) {
+    throw new AppError(
+      400,
+      "INVALID_HANDOVER_TIME",
+      "Handover date/time cannot be set in the past",
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const job = await lockAuthorizedJob(tx, params.jobId, params.auth);
+
+    const allowedStatuses: JobStatus[] = [
+      JobStatus.IN_PROGRESS,
+      JobStatus.SUBMITTED,
+      JobStatus.REVISION_REQUESTED,
+      JobStatus.HANDOVER_SCHEDULED,
+    ];
+    if (!allowedStatuses.includes(job.jobStatus)) {
+      throw new AppError(
+        409,
+        "INVALID_JOB_TRANSITION",
+        `Handover cannot be scheduled while job status is ${job.jobStatus}`,
+      );
+    }
+
+    const activeDispute = await tx.dispute.findFirst({
+      where: {
+        jobId: job.id,
+        status: { in: [DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW] },
+      },
+      select: { id: true },
+    });
+    if (activeDispute) {
+      throw new AppError(409, "JOB_DISPUTED", "Cannot schedule handover during an active dispute");
+    }
+
+    const now = new Date();
+    await tx.jobAgreement.update({
+      where: { id: job.id },
+      data: {
+        jobStatus: JobStatus.HANDOVER_SCHEDULED,
+        handoverMethod: params.input.paymentMethod,
+        handoverLocation: params.input.handoverLocation,
+        handoverScheduledAt: params.input.handoverScheduledAt,
+        handoverNotes: params.input.handoverNotes ?? null,
+        readyForHandoverAt: now,
+        lastActivityAt: now,
+      },
+    });
+
+    await tx.jobActivity.create({
+      data: {
+        jobId: job.id,
+        actorId: params.auth.user.id,
+        type: JobActivityType.HANDOVER_SCHEDULED,
+        message: `Handover scheduled at "${params.input.handoverLocation}" (${params.input.paymentMethod})`,
+        metadata: {
+          paymentMethod: params.input.paymentMethod,
+          handoverLocation: params.input.handoverLocation,
+          handoverScheduledAt: params.input.handoverScheduledAt.toISOString(),
+        },
+      },
+    });
+  });
+
+  const jobRow = await prisma.jobAgreement.findUniqueOrThrow({
+    where: { id: params.jobId },
+    select: JOB_SUMMARY_SELECT,
+  });
+  const job = serializeJobSummary(jobRow, params.auth.user.id);
+  const actorName = params.auth.profile?.fullName ?? "A participant";
+  const recipientId = job.requesterId === params.auth.user.id ? job.providerId : job.requesterId;
+
+  await Promise.allSettled([
+    postJobSystemMessage({
+      jobId: job.id,
+      collegeId: job.collegeId,
+      requesterId: job.requesterId,
+      providerId: job.providerId,
+      body: `${actorName} scheduled handover at ${params.input.handoverLocation} via direct ${params.input.paymentMethod}.`,
+      metadata: { event: JobActivityType.HANDOVER_SCHEDULED, jobId: job.id },
+    }),
+    createAndDispatchNotification({
+      userId: recipientId,
+      type: NotificationType.HANDOVER_SCHEDULED,
+      title: "Handover scheduled",
+      body: `${actorName} scheduled handover for "${job.assignmentRequest.title}" at ${params.input.handoverLocation}.`,
+      actionUrl: `/jobs/${job.id}`,
+      entityType: "JOB",
+      entityId: job.id,
+    }),
+  ]);
+
+  return job;
+}
+
+export async function confirmHandoverAndPayment(params: {
+  jobId: string;
+  auth: AuthContext;
+  input: ConfirmHandoverInput;
+}) {
+  const prisma = getPrismaClient();
+
+  const txResult = await prisma.$transaction(async (tx) => {
+    const job = await lockAuthorizedJob(tx, params.jobId, params.auth);
+
+    const confirmableStatuses: JobStatus[] = [
+      JobStatus.SUBMITTED,
+      JobStatus.HANDOVER_SCHEDULED,
+      JobStatus.AWAITING_MUTUAL_CONFIRMATION,
+    ];
+    if (!confirmableStatuses.includes(job.jobStatus)) {
+      throw new AppError(
+        409,
+        "INVALID_JOB_TRANSITION",
+        `Handover confirmation is only allowed after work is ready/submitted or scheduled (current status: ${job.jobStatus})`,
+      );
+    }
+
+    const activeDispute = await tx.dispute.findFirst({
+      where: {
+        jobId: job.id,
+        status: { in: [DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW] },
+      },
+      select: { id: true },
+    });
+    if (activeDispute) {
+      throw new AppError(
+        409,
+        "JOB_DISPUTED",
+        "Cannot confirm handover or complete job while an active dispute is open",
+      );
+    }
+
+    const agreementDetails = await tx.jobAgreement.findUniqueOrThrow({
+      where: { id: job.id },
+      select: { agreedPricePaise: true },
+    });
+
+    if (
+      params.input.agreedAmountPaise !== undefined &&
+      params.input.agreedAmountPaise !== agreementDetails.agreedPricePaise
+    ) {
+      throw new AppError(
+        400,
+        "AMOUNT_MISMATCH",
+        "Confirmed amount must match the agreed contract amount. Propose an Agreement Amendment if both sides agree to change the price.",
+      );
+    }
+
+    const existingOwn = await tx.jobHandoverConfirmation.findUnique({
+      where: {
+        jobId_userId: {
+          jobId: job.id,
+          userId: params.auth.user.id,
+        },
+      },
+      select: { id: true },
+    });
+    if (existingOwn) {
+      throw new AppError(
+        409,
+        "DUPLICATE_HANDOVER_CONFIRMATION",
+        "You have already submitted your handover & direct payment confirmation for this job",
+      );
+    }
+
+    const role =
+      job.requesterId === params.auth.user.id
+        ? HandoverParticipantRole.REQUESTER
+        : HandoverParticipantRole.PROVIDER;
+    const now = new Date();
+
+    const confirmation = await tx.jobHandoverConfirmation.create({
+      data: {
+        jobId: job.id,
+        userId: params.auth.user.id,
+        role,
+        paymentMethod: params.input.paymentMethod,
+        agreedAmountPaise: agreementDetails.agreedPricePaise,
+        handoverConfirmedAt: now,
+        paymentConfirmedAt: now,
+        note: params.input.note ?? null,
+      },
+    });
+
+    const allConfirmations = await tx.jobHandoverConfirmation.findMany({
+      where: { jobId: job.id },
+      select: { userId: true, role: true },
+    });
+
+    const requesterConfirmed = allConfirmations.some(
+      (c) => c.role === HandoverParticipantRole.REQUESTER,
+    );
+    const providerConfirmed = allConfirmations.some(
+      (c) => c.role === HandoverParticipantRole.PROVIDER,
+    );
+    const mutualCompleted = requesterConfirmed && providerConfirmed;
+
+    await tx.jobAgreement.update({
+      where: { id: job.id },
+      data: {
+        jobStatus: mutualCompleted ? JobStatus.COMPLETED : JobStatus.AWAITING_MUTUAL_CONFIRMATION,
+        handoverMethod: params.input.paymentMethod,
+        ...(mutualCompleted
+          ? {
+              completedAt: now,
+              approvedById: job.requesterId,
+            }
+          : {}),
+        lastActivityAt: now,
+      },
+    });
+
+    await tx.jobActivity.create({
+      data: {
+        jobId: job.id,
+        actorId: params.auth.user.id,
+        type: JobActivityType.HANDOVER_CONFIRMATION_SUBMITTED,
+        message:
+          role === HandoverParticipantRole.REQUESTER
+            ? `Client confirmed inspecting assignment and making direct ${params.input.paymentMethod} payment`
+            : `Maker confirmed handing over assignment and receiving direct ${params.input.paymentMethod} payment`,
+        metadata: {
+          confirmationId: confirmation.id,
+          role,
+          paymentMethod: params.input.paymentMethod,
+          agreedAmountPaise: agreementDetails.agreedPricePaise,
+          mutualCompleted,
+        },
+      },
+    });
+
+    if (mutualCompleted) {
+      await tx.jobActivity.create({
+        data: {
+          jobId: job.id,
+          actorId: params.auth.user.id,
+          type: JobActivityType.DELIVERY_APPROVED,
+          message: "Both participants confirmed handover & direct payment. Job marked completed.",
+          metadata: { mutualCompleted: true },
+        },
+      });
+    }
+
+    return { confirmation, mutualCompleted, role };
+  });
+
+  const jobRow = await prisma.jobAgreement.findUniqueOrThrow({
+    where: { id: params.jobId },
+    select: JOB_SUMMARY_SELECT,
+  });
+  const job = serializeJobSummary(jobRow, params.auth.user.id);
+  const actorName = params.auth.profile?.fullName ?? "A participant";
+  const otherUserId = job.requesterId === params.auth.user.id ? job.providerId : job.requesterId;
+
+  await Promise.allSettled([
+    postJobSystemMessage({
+      jobId: job.id,
+      collegeId: job.collegeId,
+      requesterId: job.requesterId,
+      providerId: job.providerId,
+      body: txResult.mutualCompleted
+        ? `${actorName} submitted the second confirmation. Both parties confirmed handover & direct ${params.input.paymentMethod} payment — job is now COMPLETED.`
+        : `${actorName} confirmed handover & direct ${params.input.paymentMethod} payment. Awaiting mutual confirmation from the other participant.`,
+      metadata: {
+        event: JobActivityType.HANDOVER_CONFIRMATION_SUBMITTED,
+        mutualCompleted: txResult.mutualCompleted,
+      },
+    }),
+    createAndDispatchNotification({
+      userId: otherUserId,
+      type: txResult.mutualCompleted
+        ? NotificationType.JOB_COMPLETED
+        : NotificationType.HANDOVER_CONFIRMATION_SUBMITTED,
+      title: txResult.mutualCompleted
+        ? "Mutual confirmation complete!"
+        : "Your handover confirmation is needed",
+      body: txResult.mutualCompleted
+        ? `Both parties confirmed handover for "${job.assignmentRequest.title}". You can now leave a review.`
+        : `${actorName} confirmed handover on "${job.assignmentRequest.title}". Confirm your side to complete the job.`,
+      actionUrl: `/jobs/${job.id}`,
+      entityType: "JOB",
+      entityId: job.id,
+    }),
+  ]);
+
+  return {
+    job,
+    confirmation: txResult.confirmation,
+    mutualCompleted: txResult.mutualCompleted,
+  };
+}
+
+export async function proposeAgreementAmendment(params: {
+  jobId: string;
+  auth: AuthContext;
+  input: ProposeAmendmentInput;
+}) {
+  const prisma = getPrismaClient();
+
+  if (params.input.proposedDeadline && params.input.proposedDeadline.getTime() < Date.now()) {
+    throw new AppError(400, "INVALID_DEADLINE", "Proposed deadline must be in the future");
+  }
+
+  const amendment = await prisma.$transaction(async (tx) => {
+    const job = await lockAuthorizedJob(tx, params.jobId, params.auth);
+
+    const editableStatuses: JobStatus[] = [
+      JobStatus.AWARDED,
+      JobStatus.IN_PROGRESS,
+      JobStatus.SUBMITTED,
+      JobStatus.REVISION_REQUESTED,
+      JobStatus.HANDOVER_SCHEDULED,
+    ];
+    if (!editableStatuses.includes(job.jobStatus)) {
+      throw new AppError(
+        409,
+        "INVALID_JOB_TRANSITION",
+        `Agreement cannot be amended while job status is ${job.jobStatus}`,
+      );
+    }
+
+    const existingPending = await tx.jobAgreementAmendment.findFirst({
+      where: { jobId: job.id, status: AmendmentStatus.PENDING },
+      select: { id: true },
+    });
+    if (existingPending) {
+      throw new AppError(
+        409,
+        "AMENDMENT_ALREADY_PENDING",
+        "An agreement amendment is already awaiting approval on this job",
+      );
+    }
+
+    const now = new Date();
+    const created = await tx.jobAgreementAmendment.create({
+      data: {
+        jobId: job.id,
+        proposedById: params.auth.user.id,
+        ...(params.input.proposedPricePaise !== undefined
+          ? { proposedPricePaise: params.input.proposedPricePaise }
+          : {}),
+        ...(params.input.proposedDeadline !== undefined
+          ? { proposedDeadline: params.input.proposedDeadline }
+          : {}),
+        ...(params.input.proposedConditions !== undefined
+          ? { proposedConditions: params.input.proposedConditions }
+          : {}),
+        reason: params.input.reason,
+        status: AmendmentStatus.PENDING,
+      },
+      include: {
+        proposedBy: { select: { id: true, profile: { select: PUBLIC_PROFILE_SELECT } } },
+        respondedBy: { select: { id: true, profile: { select: PUBLIC_PROFILE_SELECT } } },
+      },
+    });
+
+    await tx.jobAgreement.update({
+      where: { id: job.id },
+      data: { lastActivityAt: now },
+    });
+
+    await tx.jobActivity.create({
+      data: {
+        jobId: job.id,
+        actorId: params.auth.user.id,
+        type: JobActivityType.AMENDMENT_PROPOSED,
+        message: `Proposed agreement amendment: ${params.input.reason}`,
+        metadata: {
+          amendmentId: created.id,
+          proposedPricePaise: created.proposedPricePaise,
+          proposedDeadline: created.proposedDeadline?.toISOString() ?? null,
+        },
+      },
+    });
+
+    return { created, job };
+  });
+
+  const actorName = params.auth.profile?.fullName ?? "A participant";
+  const recipientId =
+    amendment.job.requesterId === params.auth.user.id
+      ? amendment.job.providerId
+      : amendment.job.requesterId;
+
+  await Promise.allSettled([
+    postJobSystemMessage({
+      jobId: amendment.job.id,
+      collegeId: amendment.job.collegeId,
+      requesterId: amendment.job.requesterId,
+      providerId: amendment.job.providerId,
+      body: `${actorName} proposed an agreement amendment. Both sides must approve before terms change.`,
+      metadata: { event: JobActivityType.AMENDMENT_PROPOSED, amendmentId: amendment.created.id },
+    }),
+    createAndDispatchNotification({
+      userId: recipientId,
+      type: NotificationType.AMENDMENT_PROPOSED,
+      title: "Agreement amendment proposed",
+      body: `${actorName} proposed changes to the agreement terms.`,
+      actionUrl: `/jobs/${amendment.job.id}`,
+      entityType: "JOB",
+      entityId: amendment.job.id,
+    }),
+  ]);
+
+  return {
+    ...amendment.created,
+    proposedBy: formatPublicUser(amendment.created.proposedBy.profile),
+    respondedBy: amendment.created.respondedBy
+      ? formatPublicUser(amendment.created.respondedBy.profile)
+      : null,
+  };
+}
+
+export async function respondAgreementAmendment(params: {
+  jobId: string;
+  amendmentId: string;
+  auth: AuthContext;
+  input: RespondAmendmentInput;
+}) {
+  const prisma = getPrismaClient();
+
+  const txResult = await prisma.$transaction(async (tx) => {
+    const job = await lockAuthorizedJob(tx, params.jobId, params.auth);
+
+    const amendment = await tx.jobAgreementAmendment.findFirst({
+      where: { id: params.amendmentId, jobId: job.id },
+    });
+    if (!amendment) {
+      throw new AppError(404, "AMENDMENT_NOT_FOUND", "Agreement amendment not found");
+    }
+    if (amendment.status !== AmendmentStatus.PENDING) {
+      throw new AppError(
+        409,
+        "AMENDMENT_NOT_PENDING",
+        "This agreement amendment has already been responded to",
+      );
+    }
+    if (amendment.proposedById === params.auth.user.id) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        "Only the other participant can approve or reject your proposed amendment",
+      );
+    }
+
+    const nextStatus =
+      params.input.action === "APPROVE" ? AmendmentStatus.APPROVED : AmendmentStatus.REJECTED;
+    const now = new Date();
+
+    const updatedAmendment = await tx.jobAgreementAmendment.update({
+      where: { id: amendment.id },
+      data: {
+        status: nextStatus,
+        respondedById: params.auth.user.id,
+        responseNote: params.input.responseNote ?? null,
+        respondedAt: now,
+      },
+      include: {
+        proposedBy: { select: { id: true, profile: { select: PUBLIC_PROFILE_SELECT } } },
+        respondedBy: { select: { id: true, profile: { select: PUBLIC_PROFILE_SELECT } } },
+      },
+    });
+
+    if (nextStatus === AmendmentStatus.APPROVED) {
+      await tx.jobAgreement.update({
+        where: { id: job.id },
+        data: {
+          ...(amendment.proposedPricePaise !== null
+            ? { agreedPricePaise: amendment.proposedPricePaise }
+            : {}),
+          ...(amendment.proposedDeadline !== null
+            ? { agreedDeadline: amendment.proposedDeadline }
+            : {}),
+          ...(amendment.proposedConditions !== null
+            ? { additionalConditions: amendment.proposedConditions }
+            : {}),
+          lastActivityAt: now,
+        },
+      });
+    } else {
+      await tx.jobAgreement.update({
+        where: { id: job.id },
+        data: { lastActivityAt: now },
+      });
+    }
+
+    await tx.jobActivity.create({
+      data: {
+        jobId: job.id,
+        actorId: params.auth.user.id,
+        type:
+          nextStatus === AmendmentStatus.APPROVED
+            ? JobActivityType.AMENDMENT_APPROVED
+            : JobActivityType.AMENDMENT_REJECTED,
+        message:
+          nextStatus === AmendmentStatus.APPROVED
+            ? "Mutual agreement amendment approved and applied"
+            : "Agreement amendment rejected; original terms remain active",
+        metadata: {
+          amendmentId: updatedAmendment.id,
+          responseNote: params.input.responseNote ?? null,
+        },
+      },
+    });
+
+    return { updatedAmendment, nextStatus };
+  });
+
+  const jobRow = await prisma.jobAgreement.findUniqueOrThrow({
+    where: { id: params.jobId },
+    select: JOB_SUMMARY_SELECT,
+  });
+  const job = serializeJobSummary(jobRow, params.auth.user.id);
+  const actorName = params.auth.profile?.fullName ?? "A participant";
+
+  await Promise.allSettled([
+    postJobSystemMessage({
+      jobId: job.id,
+      collegeId: job.collegeId,
+      requesterId: job.requesterId,
+      providerId: job.providerId,
+      body:
+        txResult.nextStatus === AmendmentStatus.APPROVED
+          ? `${actorName} approved the proposed agreement amendment. Updated terms are now in effect.`
+          : `${actorName} rejected the proposed agreement amendment. Original terms remain active.`,
+      metadata: {
+        event:
+          txResult.nextStatus === AmendmentStatus.APPROVED
+            ? JobActivityType.AMENDMENT_APPROVED
+            : JobActivityType.AMENDMENT_REJECTED,
+      },
+    }),
+    createAndDispatchNotification({
+      userId: txResult.updatedAmendment.proposedById,
+      type: NotificationType.AMENDMENT_RESPONDED,
+      title:
+        txResult.nextStatus === AmendmentStatus.APPROVED
+          ? "Agreement amendment approved"
+          : "Agreement amendment rejected",
+      body: `${actorName} ${txResult.nextStatus === AmendmentStatus.APPROVED ? "approved" : "rejected"} your proposed amendment on "${job.assignmentRequest.title}".`,
+      actionUrl: `/jobs/${job.id}`,
+      entityType: "JOB",
+      entityId: job.id,
+    }),
+  ]);
+
+  return {
+    job,
+    amendment: {
+      ...txResult.updatedAmendment,
+      proposedBy: formatPublicUser(txResult.updatedAmendment.proposedBy.profile),
+      respondedBy: txResult.updatedAmendment.respondedBy
+        ? formatPublicUser(txResult.updatedAmendment.respondedBy.profile)
+        : null,
+    },
   };
 }

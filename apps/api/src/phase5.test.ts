@@ -563,18 +563,35 @@ void describe("CampusOS Phase 5 Assignment Completion, Delivery, Cancellation & 
       409,
     );
 
-    // Requester approves final delivery -> COMPLETED
+    // Single-sided requester approval moves to AWAITING_MUTUAL_CONFIRMATION (cannot unilaterally complete)
     const approveRes = await apiFetch(`/api/jobs/${job.id}/approve`, {
       method: "POST",
       cookie: requesterCookie,
     });
     assert.equal(approveRes.status, 200);
     const approveJson = (await approveRes.json()) as {
-      job: { jobStatus: string; completedAt: string; approvedById: string };
+      job: { jobStatus: string };
     };
-    assert.equal(approveJson.job.jobStatus, JobStatus.COMPLETED);
-    assert.ok(approveJson.job.completedAt);
-    assert.equal(approveJson.job.approvedById, requesterId);
+    assert.equal(approveJson.job.jobStatus, JobStatus.AWAITING_MUTUAL_CONFIRMATION);
+
+    // Maker confirms handover & direct payment -> COMPLETED
+    const makerConfirmRes = await apiFetch(`/api/jobs/${job.id}/confirm-handover`, {
+      method: "POST",
+      cookie: providerCookie,
+      body: {
+        paymentMethod: "CASH",
+        note: "Handed over sheets and received agreed payment.",
+      },
+    });
+    assert.equal(makerConfirmRes.status, 200);
+    const makerConfirmJson = (await makerConfirmRes.json()) as {
+      job: { jobStatus: string; completedAt: string; approvedById: string };
+      mutualCompleted: boolean;
+    };
+    assert.equal(makerConfirmJson.mutualCompleted, true);
+    assert.equal(makerConfirmJson.job.jobStatus, JobStatus.COMPLETED);
+    assert.ok(makerConfirmJson.job.completedAt);
+    assert.equal(makerConfirmJson.job.approvedById, requesterId);
 
     // Completed job blocks further submissions, revisions, approval, and cancellations
     const postApproveFd = new FormData();

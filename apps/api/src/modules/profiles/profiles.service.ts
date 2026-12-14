@@ -1,10 +1,20 @@
-import { type CollegeMembershipStatus, getPrismaClient } from "@campus-os/database";
+import {
+  type CollegeMembershipStatus,
+  JobStatus,
+  UpiVisibility,
+  getPrismaClient,
+} from "@campus-os/database";
 import { AppError } from "../../middleware/errorHandler.js";
-import { deleteAvatarObject, uploadAvatarObject } from "../../services/storage/storage.service.js";
+import {
+  deleteAvatarObject,
+  deleteStoredObject,
+  uploadAvatarObject,
+  uploadUpiQrObject,
+} from "../../services/storage/storage.service.js";
 import { isPrismaUniqueConstraintError } from "../auth/auth.service.js";
 import type { UpdateProfileInput } from "./profiles.schemas.js";
 
-export async function getPublicProfileByUsername(username: string) {
+export async function getPublicProfileByUsername(username: string, viewerUserId?: string) {
   const prisma = getPrismaClient();
   const normalizedUsername = username.trim().toLowerCase();
 
@@ -20,6 +30,9 @@ export async function getPublicProfileByUsername(username: string) {
     graduationYear: number | null;
     skills: string[];
     interests: string[];
+    upiId: string | null;
+    upiQrUrl: string | null;
+    upiVisibility: UpiVisibility;
     profileCompletedAt: Date | string | null;
     createdAt: Date | string;
     colleges: Array<{
@@ -49,6 +62,9 @@ export async function getPublicProfileByUsername(username: string) {
       p."graduationYear",
       p."skills",
       p."interests",
+      p."upiId",
+      p."upiQrUrl",
+      p."upiVisibility"::text AS "upiVisibility",
       p."profileCompletedAt",
       p."createdAt",
       COALESCE(m."colleges", '[]'::json) AS "colleges"
@@ -130,6 +146,53 @@ export async function getPublicProfileByUsername(username: string) {
 
   const agg = reviewAggRows[0] ?? { avgRating: null, reviewCount: 0 };
 
+  const [completedJobsCount, cancelledJobsCount, noShowCount, sharedActiveJob, blockRecord] =
+    await Promise.all([
+      prisma.jobAgreement.count({
+        where: {
+          jobStatus: JobStatus.COMPLETED,
+          OR: [{ requesterId: profile.userId }, { providerId: profile.userId }],
+        },
+      }),
+      prisma.jobAgreement.count({
+        where: {
+          jobStatus: JobStatus.CANCELLED,
+          OR: [{ requesterId: profile.userId }, { providerId: profile.userId }],
+        },
+      }),
+      prisma.userNoShowRecord.count({
+        where: { userId: profile.userId },
+      }),
+      viewerUserId && viewerUserId !== profile.userId
+        ? prisma.jobAgreement.findFirst({
+            where: {
+              jobStatus: { not: JobStatus.CANCELLED },
+              OR: [
+                { requesterId: viewerUserId, providerId: profile.userId },
+                { requesterId: profile.userId, providerId: viewerUserId },
+              ],
+            },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+      viewerUserId && viewerUserId !== profile.userId
+        ? prisma.userBlock.findFirst({
+            where: {
+              OR: [
+                { blockerId: viewerUserId, blockedUserId: profile.userId },
+                { blockerId: profile.userId, blockedUserId: viewerUserId },
+              ],
+            },
+            select: { blockerId: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+  const canSeeUpiDetails =
+    viewerUserId === profile.userId ||
+    profile.upiVisibility === UpiVisibility.PUBLIC ||
+    Boolean(sharedActiveJob);
+
   return {
     id: profile.id,
     userId: profile.userId,
@@ -142,9 +205,21 @@ export async function getPublicProfileByUsername(username: string) {
     graduationYear: profile.graduationYear,
     skills: Array.isArray(profile.skills) ? profile.skills : [],
     interests: Array.isArray(profile.interests) ? profile.interests : [],
+    upiVisibility: profile.upiVisibility,
+    upiId: canSeeUpiDetails ? profile.upiId : null,
+    upiQrUrl: canSeeUpiDetails ? profile.upiQrUrl : null,
     profileCompletedAt: profile.profileCompletedAt ? new Date(profile.profileCompletedAt) : null,
     createdAt: new Date(profile.createdAt),
     colleges: profile.colleges ?? [],
+    trustStats: {
+      completedJobsCount,
+      cancelledJobsCount,
+      noShowCount,
+    },
+    blockStatus: {
+      isBlockedByViewer: Boolean(blockRecord && blockRecord.blockerId === viewerUserId),
+      hasBlockedViewer: Boolean(blockRecord && blockRecord.blockerId === profile.userId),
+    },
     ratingSummary: {
       averageRating: agg.avgRating !== null ? Math.round(agg.avgRating * 10) / 10 : null,
       reviewCount: agg.reviewCount ?? 0,
@@ -221,6 +296,8 @@ export async function updateOwnProfile(userId: string, input: UpdateProfileInput
         ...(input.graduationYear !== undefined ? { graduationYear: input.graduationYear } : {}),
         ...(input.skills !== undefined ? { skills: input.skills } : {}),
         ...(input.interests !== undefined ? { interests: input.interests } : {}),
+        ...(input.upiId !== undefined ? { upiId: input.upiId } : {}),
+        ...(input.upiVisibility !== undefined ? { upiVisibility: input.upiVisibility } : {}),
         ...(input.completeOnboarding && !existing.profileCompletedAt
           ? { profileCompletedAt: new Date() }
           : {}),
@@ -236,6 +313,9 @@ export async function updateOwnProfile(userId: string, input: UpdateProfileInput
         graduationYear: true,
         skills: true,
         interests: true,
+        upiId: true,
+        upiQrUrl: true,
+        upiVisibility: true,
         profileCompletedAt: true,
         updatedAt: true,
       },
@@ -343,4 +423,192 @@ export async function removeOwnAvatar(userId: string) {
   }
 
   return updated;
+}
+
+export async function updateOwnUpiQr(params: {
+  userId: string;
+  buffer: Buffer;
+  declaredMimeType?: string;
+}) {
+  const prisma = getPrismaClient();
+
+  const existing = await prisma.profile.findUnique({
+    where: { userId: params.userId },
+    select: { id: true, upiQrKey: true },
+  });
+
+  if (!existing) {
+    throw new AppError(404, "PROFILE_NOT_FOUND", "Profile not found");
+  }
+
+  const uploaded = await uploadUpiQrObject({
+    userId: params.userId,
+    buffer: params.buffer,
+    ...(params.declaredMimeType ? { declaredMimeType: params.declaredMimeType } : {}),
+  });
+
+  try {
+    const updated = await prisma.profile.update({
+      where: { userId: params.userId },
+      data: {
+        upiQrUrl: uploaded.url,
+        upiQrKey: uploaded.key,
+      },
+      select: {
+        id: true,
+        fullName: true,
+        username: true,
+        profileImageUrl: true,
+        bio: true,
+        course: true,
+        branch: true,
+        graduationYear: true,
+        skills: true,
+        interests: true,
+        upiId: true,
+        upiQrUrl: true,
+        upiVisibility: true,
+        profileCompletedAt: true,
+      },
+    });
+
+    if (existing.upiQrKey && existing.upiQrKey !== uploaded.key) {
+      await deleteStoredObject(existing.upiQrKey).catch(() => undefined);
+    }
+
+    return updated;
+  } catch (error) {
+    await deleteStoredObject(uploaded.key).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function removeOwnUpiQr(userId: string) {
+  const prisma = getPrismaClient();
+
+  const existing = await prisma.profile.findUnique({
+    where: { userId },
+    select: { id: true, upiQrKey: true },
+  });
+
+  if (!existing) {
+    throw new AppError(404, "PROFILE_NOT_FOUND", "Profile not found");
+  }
+
+  const updated = await prisma.profile.update({
+    where: { userId },
+    data: {
+      upiQrUrl: null,
+      upiQrKey: null,
+    },
+    select: {
+      id: true,
+      fullName: true,
+      username: true,
+      profileImageUrl: true,
+      bio: true,
+      course: true,
+      branch: true,
+      graduationYear: true,
+      skills: true,
+      interests: true,
+      upiId: true,
+      upiQrUrl: true,
+      upiVisibility: true,
+      profileCompletedAt: true,
+    },
+  });
+
+  if (existing.upiQrKey) {
+    await deleteStoredObject(existing.upiQrKey).catch(() => undefined);
+  }
+
+  return updated;
+}
+
+export async function blockUserByUsername(params: {
+  blockerId: string;
+  targetUsername: string;
+  reason?: string;
+}) {
+  const prisma = getPrismaClient();
+  const target = await prisma.profile.findUnique({
+    where: { username: params.targetUsername.trim().toLowerCase() },
+    select: { userId: true, fullName: true, username: true },
+  });
+
+  if (!target) {
+    throw new AppError(404, "PROFILE_NOT_FOUND", "Student profile not found");
+  }
+
+  if (target.userId === params.blockerId) {
+    throw new AppError(400, "CANNOT_BLOCK_SELF", "You cannot block your own account");
+  }
+
+  return prisma.userBlock.upsert({
+    where: {
+      blockerId_blockedUserId: {
+        blockerId: params.blockerId,
+        blockedUserId: target.userId,
+      },
+    },
+    update: {
+      ...(params.reason !== undefined ? { reason: params.reason } : {}),
+    },
+    create: {
+      blockerId: params.blockerId,
+      blockedUserId: target.userId,
+      reason: params.reason ?? null,
+    },
+    select: {
+      id: true,
+      blockedUserId: true,
+      reason: true,
+      createdAt: true,
+    },
+  });
+}
+
+export async function unblockUserByUsername(params: { blockerId: string; targetUsername: string }) {
+  const prisma = getPrismaClient();
+  const target = await prisma.profile.findUnique({
+    where: { username: params.targetUsername.trim().toLowerCase() },
+    select: { userId: true },
+  });
+
+  if (!target) {
+    throw new AppError(404, "PROFILE_NOT_FOUND", "Student profile not found");
+  }
+
+  await prisma.userBlock.deleteMany({
+    where: {
+      blockerId: params.blockerId,
+      blockedUserId: target.userId,
+    },
+  });
+}
+
+export async function listBlockedUsers(blockerId: string) {
+  const prisma = getPrismaClient();
+  return prisma.userBlock.findMany({
+    where: { blockerId },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      blockedUserId: true,
+      reason: true,
+      createdAt: true,
+      blockedUser: {
+        select: {
+          profile: {
+            select: {
+              fullName: true,
+              username: true,
+              profileImageUrl: true,
+            },
+          },
+        },
+      },
+    },
+  });
 }

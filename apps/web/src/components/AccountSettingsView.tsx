@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Ban,
   Building2,
   CheckCircle2,
   Clock,
@@ -9,9 +10,11 @@ import {
   Mail,
   PlusCircle,
   ShieldAlert,
+  Sparkles,
 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { CollegeSelector } from "@/components/CollegeSelector";
 import { SettingsTabs } from "@/components/SettingsTabs";
@@ -29,7 +32,22 @@ import {
   type CollegeSummary,
   type EmailDeliveryInfo,
   type MembershipItem,
+  type MyMonetisationResponse,
 } from "@/lib/api";
+
+interface BlockedUserItem {
+  id: string;
+  blockedUserId: string;
+  reason: string | null;
+  createdAt: string;
+  blockedUser: {
+    profile: {
+      fullName: string;
+      username: string;
+      profileImageUrl: string | null;
+    } | null;
+  };
+}
 
 export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionData }) {
   const router = useRouter();
@@ -49,8 +67,44 @@ export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionD
   const [changingPassword, setChangingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
+  const [nowMs] = useState(() => Date.now());
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
   const [loggingOutAll, setLoggingOutAll] = useState(false);
+  const [monetisation, setMonetisation] = useState<MyMonetisationResponse | null>(null);
+  const [blockedUsers, setBlockedUsers] = useState<BlockedUserItem[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.allSettled([
+      apiRequest<MyMonetisationResponse>("/api/monetisation/me"),
+      apiRequest<{ blocks: BlockedUserItem[] }>("/api/profiles/me/blocked"),
+    ]).then(([monRes, blkRes]) => {
+      if (cancelled) return;
+      if (monRes.status === "fulfilled") setMonetisation(monRes.value);
+      if (blkRes.status === "fulfilled") setBlockedUsers(blkRes.value.blocks);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleUnblockUser(username: string) {
+    try {
+      await apiRequest(`/api/profiles/${encodeURIComponent(username)}/block`, {
+        method: "DELETE",
+      });
+      setBlockedUsers((prev) =>
+        prev.filter((item) => item.blockedUser.profile?.username !== username),
+      );
+      showToast({ tone: "info", title: `Unblocked @${username}` });
+    } catch (error) {
+      showToast({
+        tone: "error",
+        title: "Could not unblock user",
+        description: error instanceof ApiClientError ? error.message : "Please try again.",
+      });
+    }
+  }
 
   async function handleResendVerification() {
     setResendingEmail(true);
@@ -172,6 +226,98 @@ export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionD
         </div>
 
         <SettingsTabs />
+
+        {currentAuth.user.restrictedUntil &&
+          new Date(currentAuth.user.restrictedUntil).getTime() > nowMs && (
+            <Card tone="coral" padding="lg">
+              <div className="flex items-start gap-3">
+                <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[#7F1D1D]" />
+                <div>
+                  <h2 className="text-base font-semibold text-[#171717]">
+                    Temporary Account Restriction Active
+                  </h2>
+                  <p className="mt-1 text-sm text-[#5B1313]">
+                    Posting new requests and submitting bids are restricted until{" "}
+                    {new Date(currentAuth.user.restrictedUntil).toLocaleDateString()}.
+                    {currentAuth.user.restrictionReason
+                      ? ` Reason: ${currentAuth.user.restrictionReason}`
+                      : ""}
+                  </p>
+                </div>
+              </div>
+            </Card>
+          )}
+
+        {/* Current Plan & Membership */}
+        <Card padding="lg">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-[#171717]" />
+                <h2 className="text-lg font-semibold text-[#171717]">Plans & Membership</h2>
+                <Badge tone="lime">
+                  {(monetisation?.config.freeLaunchActive ?? true)
+                    ? "Free Launch Active"
+                    : "Paid Plans Active"}
+                </Badge>
+              </div>
+              <p className="text-xs text-[#78716C]">
+                Client requests and maker bids are free during initial launch. Paid upgrades remain
+                disabled until launch monetisation is turned on.
+              </p>
+            </div>
+            <Link href="/pricing">
+              <Button variant="secondary" size="sm">
+                View all plans
+              </Button>
+            </Link>
+          </div>
+
+          {monetisation && (
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <div className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-[#57534E]">
+                    Client Plan
+                  </span>
+                  <Badge tone="lime">
+                    {monetisation.activeClientSubscription?.status ?? "ACTIVE"}
+                  </Badge>
+                </div>
+                <p className="mt-1 text-sm font-semibold text-[#171717]">
+                  {monetisation.activeClientSubscription?.plan.name ?? "Client Free Launch Plan"}
+                </p>
+                <p className="mt-1 text-xs text-[#57534E]">
+                  Current request fee: ₹
+                  {(monetisation.entitlements.effectiveRequestFeePaise / 100).toFixed(0)} · Future
+                  request fee:{" "}
+                  {monetisation.config.clientRequestFeePaise !== null
+                    ? `₹${(monetisation.config.clientRequestFeePaise / 100).toFixed(0)}/request`
+                    : "Price TBD"}
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-[#57534E]">
+                    Maker Plan
+                  </span>
+                  <Badge tone="lime">
+                    {monetisation.activeMakerSubscription?.status ?? "ACTIVE"}
+                  </Badge>
+                </div>
+                <p className="mt-1 text-sm font-semibold text-[#171717]">
+                  {monetisation.activeMakerSubscription?.plan.name ?? "Maker Free Launch Plan"}
+                </p>
+                <p className="mt-1 text-xs text-[#57534E]">
+                  {monetisation.activeMakerSubscription?.expiresAt
+                    ? `Expires ${new Date(monetisation.activeMakerSubscription.expiresAt).toLocaleDateString()}`
+                    : "Unlimited free bids during launch · Future weekly pass"}
+                </p>
+              </div>
+            </div>
+          )}
+        </Card>
 
         {/* Email Verification */}
         <Card padding="lg">
@@ -342,6 +488,48 @@ export function AccountSettingsView({ initialAuth }: { initialAuth: AuthSessionD
                 </Button>
               </div>
             </form>
+          )}
+        </Card>
+
+        {/* Blocked Students */}
+        <Card padding="lg">
+          <div className="flex items-center gap-2">
+            <Ban className="h-4 w-4 text-[#57534E]" />
+            <h2 className="text-lg font-semibold text-[#171717]">Blocked Students</h2>
+          </div>
+          <p className="mt-1 text-xs text-[#78716C]">
+            Blocked users cannot start direct chats or submit bids on your assignment requests.
+          </p>
+          {blockedUsers.length === 0 ? (
+            <p className="mt-3 text-sm text-[#57534E]">You have not blocked anyone.</p>
+          ) : (
+            <div className="mt-3 space-y-2">
+              {blockedUsers.map((blk) => {
+                const uname = blk.blockedUser.profile?.username;
+                return (
+                  <div
+                    key={blk.id}
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] px-3.5 py-2.5"
+                  >
+                    <div>
+                      <p className="text-sm font-medium text-[#171717]">
+                        {blk.blockedUser.profile?.fullName ?? "CampusOS Student"}
+                      </p>
+                      <p className="text-xs text-[#78716C]">@{uname ?? "student"}</p>
+                    </div>
+                    {uname && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => void handleUnblockUser(uname)}
+                      >
+                        Unblock
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           )}
         </Card>
 

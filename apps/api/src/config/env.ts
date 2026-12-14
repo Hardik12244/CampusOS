@@ -92,18 +92,6 @@ const envSchema = z
     S3_ACCESS_KEY_ID: optionalString,
     S3_SECRET_ACCESS_KEY: optionalString,
     S3_PUBLIC_BASE_URL: optionalString,
-
-    // Payment mode & Cashfree Sandbox (live mode permanently blocked until compliance/approval)
-    PAYMENT_MODE: z.enum(["mock", "sandbox", "live"]).optional(),
-    CASHFREE_ENV: z.literal("sandbox").default("sandbox"),
-    CASHFREE_SANDBOX_BASE_URL: z
-      .literal("https://sandbox.cashfree.com/pg")
-      .default("https://sandbox.cashfree.com/pg"),
-    CASHFREE_API_VERSION: z.string().trim().min(1).default("2025-01-01"),
-    CASHFREE_CLIENT_ID: optionalString,
-    CASHFREE_CLIENT_SECRET: optionalString,
-    CASHFREE_WEBHOOK_SECRET: optionalString,
-    CASHFREE_PLATFORM_FEE_BPS: z.coerce.number().int().min(0).max(3000).default(500),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === "production" && data.EMAIL_PROVIDER !== "resend") {
@@ -152,34 +140,6 @@ const envSchema = z
       });
     }
 
-    if (data.PAYMENT_MODE === "live") {
-      ctx.addIssue({
-        code: "custom",
-        path: ["PAYMENT_MODE"],
-        message:
-          "PAYMENT_MODE=live is blocked until CampusOS completes Cashfree marketplace onboarding and compliance approval",
-      });
-    }
-
-    if (data.NODE_ENV === "production" && data.PAYMENT_MODE === "mock") {
-      ctx.addIssue({
-        code: "custom",
-        path: ["PAYMENT_MODE"],
-        message: "Demo/mock payment mode (PAYMENT_MODE=mock) cannot be enabled in production",
-      });
-    }
-
-    if (
-      (data.CASHFREE_CLIENT_ID && !data.CASHFREE_CLIENT_SECRET) ||
-      (!data.CASHFREE_CLIENT_ID && data.CASHFREE_CLIENT_SECRET)
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: [data.CASHFREE_CLIENT_ID ? "CASHFREE_CLIENT_SECRET" : "CASHFREE_CLIENT_ID"],
-        message: "CASHFREE_CLIENT_ID and CASHFREE_CLIENT_SECRET must both be provided together",
-      });
-    }
-
     if (
       data.NODE_ENV === "production" &&
       data.STORAGE_PROVIDER === "local" &&
@@ -204,18 +164,9 @@ if (!parsed.success) {
 }
 
 const primaryWebOrigin = parsed.data.WEB_URL[0] ?? "http://localhost:3000";
-const resolvedPaymentMode: "mock" | "sandbox" =
-  parsed.data.PAYMENT_MODE === "sandbox"
-    ? "sandbox"
-    : parsed.data.PAYMENT_MODE === "mock"
-      ? "mock"
-      : parsed.data.NODE_ENV === "production"
-        ? "sandbox"
-        : "mock";
 
 export const env = {
   nodeEnv: parsed.data.NODE_ENV,
-  paymentMode: resolvedPaymentMode,
   port: parsed.data.PORT,
   logLevel: parsed.data.LOG_LEVEL,
   allowedOrigins: parsed.data.WEB_URL,
@@ -253,16 +204,5 @@ export const env = {
     accessKeyId: parsed.data.S3_ACCESS_KEY_ID ?? "",
     secretAccessKey: parsed.data.S3_SECRET_ACCESS_KEY ?? "",
     publicBaseUrl: (parsed.data.S3_PUBLIC_BASE_URL ?? "").replace(/\/$/, ""),
-  },
-  cashfree: {
-    environment: "sandbox" as const,
-    baseUrl: parsed.data.CASHFREE_SANDBOX_BASE_URL,
-    apiVersion: parsed.data.CASHFREE_API_VERSION,
-    clientId: parsed.data.CASHFREE_CLIENT_ID || undefined,
-    clientSecret: parsed.data.CASHFREE_CLIENT_SECRET || undefined,
-    webhookSecret:
-      parsed.data.CASHFREE_WEBHOOK_SECRET || parsed.data.CASHFREE_CLIENT_SECRET || undefined,
-    platformFeeBps: parsed.data.CASHFREE_PLATFORM_FEE_BPS,
-    enabled: Boolean(parsed.data.CASHFREE_CLIENT_ID && parsed.data.CASHFREE_CLIENT_SECRET),
   },
 } as const;

@@ -65,8 +65,9 @@ Set `DATABASE_URL` in `.env` (pointing to your Neon PostgreSQL branch or local D
 - **Local Development Email:** `EMAIL_PROVIDER=development` prints 6-digit OTP codes (`[DEV OTP] Email: <email> | OTP: <otp> | Expires in: <N> minutes`) and password reset URLs directly to the API server console (never returning OTPs in API responses or browser logs). For production (`NODE_ENV=production`), `EMAIL_PROVIDER=resend` and `RESEND_API_KEY` are required at startup.
 - **Local Development Storage:** `STORAGE_PROVIDER=local` stores validated JPEG/PNG/WebP avatars in `apps/api/uploads/avatars` (served at `/uploads/avatars/...`) and private assignment attachments in `apps/api/uploads/assignments` (served exclusively through access-controlled API endpoints, never via static URLs). For production, configure `STORAGE_PROVIDER=s3`.
 - **Attachment Limits:** `ATTACHMENT_MAX_BYTES` (default `5242880`, 5 MB) and `ATTACHMENT_MAX_COUNT` (default `5`) control assignment reference file uploads (PDF, JPEG, PNG, WebP).
-- **Cashfree Sandbox Payments & Easy Split:** Defaults locally to `PAYMENT_MODE=mock` (zero external Cashfree calls; full demo simulation) and supports explicit `PAYMENT_MODE=sandbox` (`CASHFREE_ENV=sandbox`, `CASHFREE_PLATFORM_FEE_BPS=500`). Production blocks `PAYMENT_MODE=mock` and `PAYMENT_MODE=live`. See [Payments & Sandbox Guide](docs/development/CASHFREE_SANDBOX.md).
-- **Platform Admin Console (`/admin`):** Role-protected (`PLATFORM_ADMIN`) operations dashboard for KPIs, user moderation, job/listing oversight, payment/webhook audits, disputes, and CSV exports. Promote a verified user via `pnpm --filter @campus-os/database exec tsx src/promote-admin.ts <email>`.
+- **Direct Handover & Accountability:** CampusOS does not process assignment payments or hold escrow. Agreed bids are settled directly via UPI or cash during in-person campus handover, verified by independent mutual confirmations, agreement amendments, evidence-backed disputes, warnings, no-show records, and admin oversight.
+- **Launch Monetisation (Free Tier Active):** Plans (`Client Free Launch Plan`, future `₹5/request` tier, `Maker Free Launch Plan`, future configurable `Maker Weekly Membership`) and entitlements are modeled in PostgreSQL with paid checkout disabled during free launch.
+- **Platform Admin Console (`/admin`):** Role-protected (`PLATFORM_ADMIN`) operations dashboard for KPIs, user moderation, job/listing oversight, disputes, warnings, no-show records, monetisation settings, and CSV exports. Promote a verified user via `pnpm --filter @campus-os/database exec tsx src/promote-admin.ts <email>`.
 
 ### 3. Apply Migrations & Seed Initial College
 
@@ -115,4 +116,3 @@ pnpm dev
 - [Architecture Overview](docs/architecture/overview.md)
 - [Contributing Guide](docs/development/CONTRIBUTING.md)
 - [Deployment Guide](docs/development/DEPLOYMENT.md)
-- [Cashfree Sandbox Payments Guide](docs/development/CASHFREE_SANDBOX.md)

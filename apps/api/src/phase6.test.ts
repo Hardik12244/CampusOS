@@ -650,6 +650,20 @@ void describe("CampusOS Phase 6 Messaging, Socket.IO & Notifications", () => {
 
     assert.equal(
       (
+        await apiFetch(`/api/jobs/${agreement.id}/confirm-handover`, {
+          method: "POST",
+          cookie: studentBCookie,
+          body: {
+            paymentMethod: "CASH",
+            note: "Handed over lab record in person",
+          },
+        })
+      ).status,
+      200,
+    );
+
+    assert.equal(
+      (
         await apiFetch(`/api/jobs/${agreement.id}/approve`, {
           method: "POST",
           cookie: studentACookie,
@@ -674,7 +688,7 @@ void describe("CampusOS Phase 6 Messaging, Socket.IO & Notifications", () => {
     assert.ok(systemTexts.some((t) => t.includes("Proposal accepted")));
     assert.ok(systemTexts.some((t) => t.includes("started working")));
     assert.ok(systemTexts.some((t) => t.includes("deliverable version 1")));
-    assert.ok(systemTexts.some((t) => t.includes("approved the final delivery")));
+    assert.ok(systemTexts.some((t) => t.includes("Both parties confirmed handover")));
 
     // Filter conversations by type=JOB and search
     const filteredJobListRes = await apiFetch(

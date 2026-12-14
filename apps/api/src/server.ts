@@ -79,7 +79,6 @@ server.listen(env.port, () => {
   logger.info("CampusOS API server listening", {
     port: env.port,
     environment: env.nodeEnv,
-    paymentMode: env.paymentMode,
   });
 
   if (env.nodeEnv !== "test") {

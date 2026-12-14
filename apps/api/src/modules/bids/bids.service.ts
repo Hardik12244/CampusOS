@@ -9,10 +9,11 @@ import {
   Prisma,
   getPrismaClient,
 } from "@campus-os/database";
-import { hasCollegeAccess, type AuthContext } from "../../middleware/auth.js";
+import { assertNotRestricted, hasCollegeAccess, type AuthContext } from "../../middleware/auth.js";
 import { AppError } from "../../middleware/errorHandler.js";
 import { getAgreementById } from "../agreements/agreements.service.js";
 import { ensureJobConversationInTx, postJobSystemMessage } from "../messaging/messaging.service.js";
+import { assertCanSubmitBid } from "../monetisation/monetisation.service.js";
 import { createAndDispatchNotification } from "../notifications/notifications.service.js";
 import { emitToAssignment } from "../../realtime/socket.js";
 import type {
@@ -201,10 +202,13 @@ export async function createBidForRequest(params: {
   auth: AuthContext;
   input: CreateBidInput;
 }) {
+  assertNotRestricted(params.auth, "submit bids");
   const prisma = getPrismaClient();
 
   try {
     const created = await prisma.$transaction(async (tx) => {
+      await assertCanSubmitBid(tx, params.auth.user.id);
+
       const request = await tx.assignmentRequest.findFirst({
         where: {
           id: params.requestId,
@@ -229,6 +233,23 @@ export async function createBidForRequest(params: {
           403,
           "CANNOT_BID_OWN_REQUEST",
           "You cannot submit a bid on your own assignment request",
+        );
+      }
+
+      const block = await tx.userBlock.findFirst({
+        where: {
+          OR: [
+            { blockerId: request.requesterId, blockedUserId: params.auth.user.id },
+            { blockerId: params.auth.user.id, blockedUserId: request.requesterId },
+          ],
+        },
+        select: { id: true },
+      });
+      if (block) {
+        throw new AppError(
+          403,
+          "USER_BLOCKED",
+          "Cannot submit a bid because one participant has blocked the other",
         );
       }
 
@@ -942,10 +963,12 @@ export async function acceptBid(params: { bidId: string; auth: AuthContext }) {
               requesterId: string;
               collegeId: string;
               deadline: Date;
+              description: string;
+              additionalInstructions: string | null;
               deletedAt: Date | null;
             }>
           >`
-        SELECT "id", "status", "requesterId", "collegeId", "deadline", "deletedAt"
+        SELECT "id", "status", "requesterId", "collegeId", "deadline", "description", "additionalInstructions", "deletedAt"
         FROM "assignment_requests"
         WHERE "id" = ${initialBid.assignmentRequestId}
         FOR UPDATE
@@ -1127,6 +1150,8 @@ export async function acceptBid(params: { bidId: string; auth: AuthContext }) {
               collegeId: reqRow.collegeId,
               agreedPricePaise: bidRow.proposedPricePaise,
               agreedDeadline: reqRow.deadline,
+              requirementsSnapshot: reqRow.description,
+              additionalConditions: reqRow.additionalInstructions,
               status: JobAgreementStatus.ACTIVE,
               jobStatus: JobStatus.AWARDED,
               lastActivityAt: now,

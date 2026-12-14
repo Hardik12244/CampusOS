@@ -160,18 +160,16 @@ export function Navbar() {
             </Link>
           )}
 
-          {auth && (
-            <Link
-              href="/earnings"
-              className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
-                pathname.startsWith("/earnings")
-                  ? "bg-[#C8F36A] text-[#171717]"
-                  : "text-[#57534E] hover:bg-[#F4F3EF] hover:text-[#171717]"
-              }`}
-            >
-              Earnings
-            </Link>
-          )}
+          <Link
+            href="/pricing"
+            className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
+              pathname.startsWith("/pricing")
+                ? "bg-[#C8F36A] text-[#171717]"
+                : "text-[#57534E] hover:bg-[#F4F3EF] hover:text-[#171717]"
+            }`}
+          >
+            Pricing
+          </Link>
 
           {auth && username && (
             <Link
@@ -435,12 +433,12 @@ export function Navbar() {
                       </Link>
 
                       <Link
-                        href="/earnings"
+                        href="/pricing"
                         role="menuitem"
                         className="flex items-center gap-2.5 rounded-2xl px-3 py-2 text-sm text-[#171717] transition-colors hover:bg-[#F4F3EF]"
                       >
                         <Wallet className="h-4 w-4 text-[#57534E]" />
-                        Earnings & Payouts
+                        Pricing & Plans
                       </Link>
 
                       {auth.user.platformRole === "PLATFORM_ADMIN" && (

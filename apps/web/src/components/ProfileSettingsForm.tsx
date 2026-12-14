@@ -1,8 +1,8 @@
 "use client";
 
-import { ExternalLink, Save } from "lucide-react";
+import { ExternalLink, QrCode, Save, Trash2, Upload } from "lucide-react";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { AvatarUploader } from "@/components/AvatarUploader";
 import { SettingsTabs } from "@/components/SettingsTabs";
@@ -12,7 +12,13 @@ import { FormField } from "@/components/ui/FormField";
 import { Input, Select, Textarea } from "@/components/ui/Input";
 import { TagPicker } from "@/components/ui/TagPicker";
 import { useToast } from "@/components/ui/Toast";
-import { ApiClientError, apiRequest, type AuthSessionData, type UserProfile } from "@/lib/api";
+import {
+  ApiClientError,
+  apiRequest,
+  type AuthSessionData,
+  type UpiVisibility,
+  type UserProfile,
+} from "@/lib/api";
 import {
   GRADUATION_YEARS,
   SUGGESTED_BRANCHES,
@@ -41,8 +47,64 @@ export function ProfileSettingsForm({ initialAuth }: { initialAuth: AuthSessionD
   const [profileImageUrl, setProfileImageUrl] = useState<string | null>(
     initialProfile?.profileImageUrl ?? null,
   );
+  const [upiId, setUpiId] = useState(initialProfile?.upiId ?? "");
+  const [upiVisibility, setUpiVisibility] = useState<UpiVisibility>(
+    initialProfile?.upiVisibility ?? "JOB_PARTICIPANTS_ONLY",
+  );
+  const [upiQrUrl, setUpiQrUrl] = useState<string | null>(initialProfile?.upiQrUrl ?? null);
+  const [uploadingQr, setUploadingQr] = useState(false);
+  const qrInputRef = useRef<HTMLInputElement | null>(null);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  async function handleQrUpload(file: File | undefined) {
+    if (!file) return;
+    setUploadingQr(true);
+    try {
+      const formData = new FormData();
+      formData.append("upiQr", file);
+      const data = await apiRequest<{ profile: UserProfile }>("/api/profiles/me/upi-qr", {
+        method: "POST",
+        formData,
+      });
+      setUpiQrUrl(data.profile.upiQrUrl ?? null);
+      setAuth({ ...currentAuth, profile: data.profile });
+      showToast({
+        tone: "success",
+        title: "UPI QR uploaded",
+        description: "Clients can scan this during direct handover if visible.",
+      });
+    } catch (error) {
+      showToast({
+        tone: "error",
+        title: "Could not upload UPI QR",
+        description:
+          error instanceof ApiClientError ? error.message : "Upload a PNG, JPEG, or WebP.",
+      });
+    } finally {
+      setUploadingQr(false);
+    }
+  }
+
+  async function handleQrRemove() {
+    setUploadingQr(true);
+    try {
+      const data = await apiRequest<{ profile: UserProfile }>("/api/profiles/me/upi-qr", {
+        method: "DELETE",
+      });
+      setUpiQrUrl(null);
+      setAuth({ ...currentAuth, profile: data.profile });
+      showToast({ tone: "info", title: "UPI QR removed" });
+    } catch (error) {
+      showToast({
+        tone: "error",
+        title: "Could not remove UPI QR",
+        description: error instanceof ApiClientError ? error.message : "Please try again.",
+      });
+    } finally {
+      setUploadingQr(false);
+    }
+  }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -61,6 +123,8 @@ export function ProfileSettingsForm({ initialAuth }: { initialAuth: AuthSessionD
           graduationYear: graduationYear ? Number(graduationYear) : null,
           skills,
           interests,
+          upiId: upiId.trim() || null,
+          upiVisibility,
         },
       });
 
@@ -239,6 +303,96 @@ export function ProfileSettingsForm({ initialAuth }: { initialAuth: AuthSessionD
               chipTone="lavender"
               placeholder="Add custom interest..."
             />
+
+            <div className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-4 space-y-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <QrCode className="h-4 w-4 text-[#171717]" />
+                  <h3 className="text-sm font-semibold text-[#171717]">
+                    Direct UPI details (optional, for physical handover)
+                  </h3>
+                </div>
+                <p className="mt-1 text-xs text-[#57534E]">
+                  No bank account numbers or PAN details are required or stored. Share an optional
+                  UPI ID or QR image for direct client-to-maker payments during campus handover.
+                </p>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <FormField
+                  id="profile-upi-id"
+                  label="UPI ID (VPA)"
+                  helperText="Example: yourname@okicici"
+                >
+                  <Input
+                    id="profile-upi-id"
+                    value={upiId}
+                    onChange={(event) => setUpiId(event.target.value)}
+                    placeholder="student@okaxis"
+                  />
+                </FormField>
+
+                <FormField
+                  id="profile-upi-visibility"
+                  label="UPI visibility"
+                  helperText="Control who sees your UPI ID / QR."
+                >
+                  <Select
+                    id="profile-upi-visibility"
+                    value={upiVisibility}
+                    onChange={(event) => setUpiVisibility(event.target.value as UpiVisibility)}
+                  >
+                    <option value="JOB_PARTICIPANTS_ONLY">Active job participants only</option>
+                    <option value="PUBLIC">Visible on public profile</option>
+                  </Select>
+                </FormField>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4">
+                {upiQrUrl ? (
+                  <img
+                    src={upiQrUrl}
+                    alt="Maker UPI QR code"
+                    className="h-24 w-24 rounded-xl border border-[#E7E5E0] bg-white object-contain p-1"
+                  />
+                ) : (
+                  <div className="flex h-24 w-24 items-center justify-center rounded-xl border border-dashed border-[#D6D3CD] bg-white text-[11px] text-[#78716C]">
+                    No QR image
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    ref={qrInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => void handleQrUpload(e.target.files?.[0])}
+                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    loading={uploadingQr}
+                    onClick={() => qrInputRef.current?.click()}
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    {upiQrUrl ? "Replace UPI QR" : "Upload UPI QR"}
+                  </Button>
+                  {upiQrUrl && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={uploadingQr}
+                      onClick={() => void handleQrRemove()}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Remove
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
 
             <div className="flex justify-end border-t border-[#F4F3EF] pt-4">
               <Button type="submit" variant="lime" size="lg" loading={saving}>

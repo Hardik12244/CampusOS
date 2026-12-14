@@ -29,6 +29,7 @@ import {
   timingSafeHexEqual,
   verifyPassword,
 } from "../../utils/crypto.js";
+import { provisionDefaultLaunchPlansForUser } from "../monetisation/monetisation.service.js";
 import { RESERVED_USERNAMES } from "./auth.schemas.js";
 
 // Precomputed dummy Argon2id hash used to equalize login timing when account does not exist.
@@ -63,6 +64,8 @@ export interface SanitizedAuthPayload {
     emailVerifiedAt: Date | null;
     accountStatus: AccountStatus;
     platformRole: PlatformRole;
+    restrictedUntil: Date | null;
+    restrictionReason: string | null;
     hasPassword: boolean;
     googleLinked: boolean;
     createdAt: Date;
@@ -78,6 +81,9 @@ export interface SanitizedAuthPayload {
     graduationYear: number | null;
     skills: string[];
     interests: string[];
+    upiId: string | null;
+    upiQrUrl: string | null;
+    upiVisibility: string;
     profileCompletedAt: Date | null;
   } | null;
   memberships: SanitizedMembership[];
@@ -95,6 +101,8 @@ export function sanitizeAuthPayload(input: {
       emailVerifiedAt: input.user.emailVerifiedAt,
       accountStatus: input.user.accountStatus,
       platformRole: input.user.platformRole,
+      restrictedUntil: input.user.restrictedUntil,
+      restrictionReason: input.user.restrictionReason,
       hasPassword: input.user.hasPassword,
       googleLinked: input.user.googleLinked,
       createdAt: input.user.createdAt,
@@ -111,6 +119,9 @@ export function sanitizeAuthPayload(input: {
           graduationYear: input.profile.graduationYear,
           skills: input.profile.skills,
           interests: input.profile.interests,
+          upiId: input.profile.upiId,
+          upiQrUrl: input.profile.upiQrUrl,
+          upiVisibility: input.profile.upiVisibility,
           profileCompletedAt: input.profile.profileCompletedAt,
         }
       : null,
@@ -323,6 +334,8 @@ export async function registerStudent(input: { email: string; password: string }
         expiresAt: otpExpiresAt,
       },
     });
+
+    await provisionDefaultLaunchPlansForUser(tx, userId);
   });
 
   const emailDelivery = await sendVerificationOtpEmail({
@@ -414,6 +427,8 @@ export async function loginStudent(
         emailVerifiedAt: userRecord.emailVerifiedAt,
         accountStatus: userRecord.accountStatus,
         platformRole: userRecord.platformRole,
+        restrictedUntil: userRecord.restrictedUntil,
+        restrictionReason: userRecord.restrictionReason,
         hasPassword: Boolean(userRecord.passwordHash),
         googleLinked: Boolean(userRecord.googleSub),
         createdAt: userRecord.createdAt,

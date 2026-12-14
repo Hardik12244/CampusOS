@@ -390,7 +390,13 @@ export function validateMessageAttachmentBuffer(
     .toLowerCase()
     .replace(/^\./, "");
 
-  if (rawExt === "pdf" || rawExt === "doc" || rawExt === "docx" || rawExt === "ppt" || rawExt === "pptx") {
+  if (
+    rawExt === "pdf" ||
+    rawExt === "doc" ||
+    rawExt === "docx" ||
+    rawExt === "ppt" ||
+    rawExt === "pptx"
+  ) {
     const validatedDoc = validateDeliverableBuffer(buffer, originalFilename, declaredMime);
     return {
       ext: validatedDoc.ext,

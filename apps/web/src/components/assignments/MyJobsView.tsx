@@ -113,8 +113,11 @@ export function MyJobsView({
     { value: "ALL", label: "All statuses" },
     { value: "AWARDED", label: "Awarded" },
     { value: "IN_PROGRESS", label: "In progress" },
-    { value: "SUBMITTED", label: "Awaiting review" },
+    { value: "SUBMITTED", label: "Ready for handover" },
+    { value: "HANDOVER_SCHEDULED", label: "Handover scheduled" },
+    { value: "AWAITING_MUTUAL_CONFIRMATION", label: "Awaiting confirmation" },
     { value: "REVISION_REQUESTED", label: "Revision requested" },
+    { value: "DISPUTED", label: "Disputed" },
     { value: "COMPLETED", label: "Completed" },
     { value: "CANCELLED", label: "Cancelled" },
   ];

@@ -5,6 +5,7 @@ import { requireAuth, requireVerifiedEmail } from "../../middleware/auth.js";
 import {
   acceptCancellationController,
   approveFinalDeliveryController,
+  confirmHandoverController,
   downloadDeliverableAttachmentController,
   getJobDetailsController,
   initiateCancellationController,
@@ -12,8 +13,12 @@ import {
   listJobReviewsController,
   listJobSubmissionsController,
   listMyJobsController,
+  markReadyForHandoverController,
+  proposeAmendmentController,
   rejectCancellationController,
   requestRevisionController,
+  respondAmendmentController,
+  scheduleHandoverController,
   startWorkController,
   submitDeliverableController,
   submitJobReviewController,
@@ -46,6 +51,11 @@ jobsRouter.get(
 );
 jobsRouter.post("/:jobId/request-revision", requestRevisionController);
 jobsRouter.post("/:jobId/approve", approveFinalDeliveryController);
+jobsRouter.post("/:jobId/ready-for-handover", markReadyForHandoverController);
+jobsRouter.post("/:jobId/handover", scheduleHandoverController);
+jobsRouter.post("/:jobId/confirm-handover", confirmHandoverController);
+jobsRouter.post("/:jobId/amendments", proposeAmendmentController);
+jobsRouter.post("/:jobId/amendments/:amendmentId/respond", respondAmendmentController);
 jobsRouter.post("/:jobId/cancellations", initiateCancellationController);
 jobsRouter.post("/:jobId/cancellations/:cancellationId/accept", acceptCancellationController);
 jobsRouter.post("/:jobId/cancellations/:cancellationId/reject", rejectCancellationController);

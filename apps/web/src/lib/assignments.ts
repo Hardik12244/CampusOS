@@ -92,9 +92,12 @@ export const AGREEMENT_STATUS_META: Record<JobAgreementStatus, { label: string; 
 export const JOB_STATUS_META: Record<JobStatus, { label: string; tone: BadgeTone }> = {
   AWARDED: { label: "Awarded", tone: "lavender" },
   IN_PROGRESS: { label: "In Progress", tone: "sky" },
-  SUBMITTED: { label: "Awaiting Review", tone: "butter" },
+  SUBMITTED: { label: "Ready for Handover", tone: "butter" },
   REVISION_REQUESTED: { label: "Revision Requested", tone: "coral" },
+  HANDOVER_SCHEDULED: { label: "Handover Scheduled", tone: "sky" },
+  AWAITING_MUTUAL_CONFIRMATION: { label: "Awaiting Mutual Confirmation", tone: "butter" },
   COMPLETED: { label: "Completed", tone: "lime" },
+  DISPUTED: { label: "Disputed", tone: "coral" },
   CANCELLED: { label: "Cancelled", tone: "neutral" },
 };
 

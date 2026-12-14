@@ -5,17 +5,16 @@ import {
   BarChart3,
   BriefcaseBusiness,
   CheckCircle2,
+  Coins,
   Download,
   ExternalLink,
   FileWarning,
-  FlaskConical,
-  IndianRupee,
+  Info,
   RefreshCw,
   Scale,
   Search,
   ShieldAlert,
   Users,
-  Wallet,
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -25,86 +24,59 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormField } from "@/components/ui/FormField";
-import { Input, Textarea } from "@/components/ui/Input";
+import { Input, Select, Textarea } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/Toast";
 import {
   ApiClientError,
   apiRequest,
-  type CashfreeSandboxInfo,
   type DisputeResolutionDecision,
   type DisputeStatus,
-  type PaymentMode,
-  type PaymentStatus,
-  type SplitOrderStatus,
+  type MonetisationConfigSummary,
+  type PlanDefinitionItem,
 } from "@/lib/api";
 import { formatInrFromPaise } from "@/lib/assignments";
 import { publicEnv } from "@/lib/env";
 import {
   JobStatusDistributionCard,
   MiniBarChart,
-  PaymentVolumeChart,
   type DailyCountPoint,
-  type DailyVolumePoint,
   type JobDistributionPoint,
 } from "./AdminCharts";
 
-type AdminTab = "overview" | "users" | "jobs" | "payments" | "disputes" | "reports";
+type AdminTab = "overview" | "users" | "jobs" | "disputes" | "monetisation" | "reports";
 
 interface OverviewResponse {
-  paymentEnvironment: CashfreeSandboxInfo;
+  trustModel: {
+    settlementType: string;
+    platformEscrow: boolean;
+    disclaimer: string;
+  };
+  monetisation: MonetisationConfigSummary;
   kpis: {
     totalUsers: number;
     activeUsers: number;
     suspendedUsers: number;
+    restrictedUsers: number;
     totalRequests: number;
     openRequests: number;
     totalBids: number;
     totalJobs: number;
     inProgressJobs: number;
+    handoverScheduledJobs: number;
+    awaitingConfirmationJobs: number;
     completedJobs: number;
     cancelledJobs: number;
     disputedJobs: number;
     openDisputes: number;
+    resolvedDisputes: number;
+    totalWarnings: number;
+    totalNoShows: number;
     openReports: number;
-    paymentVolumePaise: number;
-    platformFeesPaise: number;
-    pendingSettlementsCount: number;
-    pendingSettlementPaise: number;
-    settledCount: number;
-    settledPaise: number;
-    refundTotalPaise: number;
-  };
-  financialsByMode: {
-    MOCK: {
-      ordersCount: number;
-      paidOrdersCount: number;
-      paymentVolumePaise: number;
-      platformFeesPaise: number;
-      pendingSettlementsCount: number;
-      pendingSettlementPaise: number;
-      settledCount: number;
-      settledPaise: number;
-      refundTotalPaise: number;
-      failedPaymentsCount: number;
-    };
-    CASHFREE_SANDBOX: {
-      ordersCount: number;
-      paidOrdersCount: number;
-      paymentVolumePaise: number;
-      platformFeesPaise: number;
-      pendingSettlementsCount: number;
-      pendingSettlementPaise: number;
-      settledCount: number;
-      settledPaise: number;
-      refundTotalPaise: number;
-      failedPaymentsCount: number;
-    };
   };
   charts: {
     registrationsOverTime: DailyCountPoint[];
     requestsOverTime: DailyCountPoint[];
     completedJobsOverTime: DailyCountPoint[];
-    paymentVolumeOverTime: DailyVolumePoint[];
     jobStatusDistribution: JobDistributionPoint[];
   };
 }
@@ -114,6 +86,8 @@ interface AdminUserRow {
   email: string;
   accountStatus: "ACTIVE" | "SUSPENDED" | "DELETED";
   platformRole: "USER" | "PLATFORM_ADMIN";
+  restrictedUntil: string | null;
+  restrictionReason: string | null;
   emailVerifiedAt: string | null;
   createdAt: string;
   reportsCount: number;
@@ -136,6 +110,8 @@ interface AdminUserRow {
     requesterAgreements: number;
     providerAgreements: number;
     reviewsReceived: number;
+    warningsReceived: number;
+    noShowRecords: number;
   };
 }
 
@@ -144,6 +120,8 @@ interface AdminUserDetail {
   email: string;
   accountStatus: string;
   platformRole: string;
+  restrictedUntil: string | null;
+  restrictionReason: string | null;
   createdAt: string;
   profile: {
     fullName: string;
@@ -152,38 +130,22 @@ interface AdminUserDetail {
     course: string | null;
     branch: string | null;
   } | null;
-  assignmentRequests: Array<{
+  assignmentRequests: Array<{ id: string; title: string; status: string }>;
+  bids: Array<{ id: string; status: string }>;
+  requesterAgreements: Array<{ id: string; jobStatus: string }>;
+  providerAgreements: Array<{ id: string; jobStatus: string }>;
+  reviewsReceived: Array<{ id: string }>;
+  warningsReceived: Array<{
     id: string;
-    title: string;
-    status: string;
-    budgetPaise: number;
+    reason: string;
+    severity: string;
     createdAt: string;
   }>;
-  bids: Array<{
+  noShowRecords: Array<{
     id: string;
-    proposedPricePaise: number;
-    status: string;
-    assignmentRequest: { id: string; title: string };
-  }>;
-  requesterAgreements: Array<{
-    id: string;
-    jobStatus: string;
-    paymentState: string;
-    agreedPricePaise: number;
-    assignmentRequest: { title: string };
-  }>;
-  providerAgreements: Array<{
-    id: string;
-    jobStatus: string;
-    paymentState: string;
-    agreedPricePaise: number;
-    assignmentRequest: { title: string };
-  }>;
-  reviewsReceived: Array<{
-    id: string;
-    rating: number;
-    comment: string | null;
-    reviewer: { profile: { fullName: string } | null };
+    role: string;
+    notes: string;
+    createdAt: string;
   }>;
   jobActivities: Array<{
     id: string;
@@ -197,21 +159,16 @@ interface AdminUserDetail {
 interface AdminJobRow {
   id: string;
   jobStatus: string;
-  paymentState: string;
   agreedPricePaise: number;
   agreedDeadline: string;
+  handoverMethod: string | null;
+  handoverLocation: string | null;
   isOverdue: boolean;
   assignmentRequest: { id: string; title: string; category: string; status: string };
   college: { id: string; name: string; shortName: string | null };
   requester: { id: string; email: string; profile: { fullName: string; username: string } | null };
   provider: { id: string; email: string; profile: { fullName: string; username: string } | null };
-  paymentOrders: Array<{
-    orderId: string;
-    paymentMode: PaymentMode;
-    status: PaymentStatus;
-    splitStatus: SplitOrderStatus;
-  }>;
-  _count: { submissions: number; disputes: number };
+  _count: { submissions: number; disputes: number; handoverConfirmations: number };
 }
 
 interface AdminRequestRow {
@@ -229,103 +186,42 @@ interface AdminRequestRow {
   _count: { bids: number; moderationReports: number };
 }
 
-interface AdminPaymentRow {
-  id: string;
-  jobId: string;
-  orderId: string;
-  paymentMode: PaymentMode;
-  provider: string;
-  cfOrderId: string | null;
-  cfPaymentId: string | null;
-  grossAmountPaise: number;
-  platformFeePaise: number;
-  makerSharePaise: number;
-  refundedAmountPaise: number;
-  status: PaymentStatus;
-  splitStatus: SplitOrderStatus;
-  createdAt: string;
-  payer: { email: string; profile: { fullName: string } | null };
-  payee: { email: string; profile: { fullName: string } | null };
-  job: {
-    id: string;
-    jobStatus: string;
-    paymentState: string;
-    assignmentRequest: { title: string };
-    disputes: Array<{ id: string; status: string }>;
-  };
-  splitSettlement: {
-    vendorId: string;
-    settlementId: string | null;
-    utr: string | null;
-    settlementStatus: SplitOrderStatus;
-  } | null;
-  refunds: Array<{
-    id: string;
-    refundId: string;
-    amountPaise: number;
-    status: string;
-    refundArn: string | null;
-  }>;
-}
-
-interface AdminWebhookRow {
-  id: string;
-  eventKey: string;
-  paymentMode: PaymentMode;
-  eventType: string;
-  orderId: string | null;
-  vendorId: string | null;
-  signatureVerified: boolean;
-  isDuplicateAttempt: boolean;
-  duplicateCount: number;
-  lastAttemptAt: string | null;
-  processedAt: string | null;
-  processingError: string | null;
-  createdAt: string;
-}
-
-interface AdminPaymentEventRow {
-  id: string;
-  jobId: string;
-  paymentMode: PaymentMode;
-  provider: string;
-  eventType: string;
-  source: string;
-  previousState: string | null;
-  nextState: string | null;
-  amountPaise: number | null;
-  message: string;
-  createdAt: string;
-  paymentOrder: { orderId: string } | null;
-  job: { assignmentRequest: { title: string } };
-}
-
 interface AdminDisputeRow {
   id: string;
   jobId: string;
+  raisedById: string;
+  againstUserId: string;
+  reasonCategory: string;
   status: DisputeStatus;
   decision: DisputeResolutionDecision | null;
   reason: string;
   evidenceNotes: string | null;
+  respondentResponse: string | null;
+  respondedAt: string | null;
   adminNotes: string | null;
   resolutionNote: string | null;
   createdAt: string;
   resolvedAt: string | null;
+  evidenceAttachments: Array<{
+    id: string;
+    originalFilename: string;
+    downloadUrl: string;
+  }>;
   job: {
     id: string;
     jobStatus: string;
-    paymentState: string;
     agreedPricePaise: number;
+    handoverMethod: string | null;
+    handoverLocation: string | null;
     assignmentRequest: { title: string };
+    handoverConfirmations: Array<{
+      id: string;
+      userId: string;
+      role: string;
+      paymentMethod: string;
+      handoverConfirmedAt: string;
+    }>;
   };
-  paymentOrder: {
-    orderId: string;
-    paymentMode: PaymentMode;
-    provider: string;
-    status: PaymentStatus;
-    splitStatus: SplitOrderStatus;
-    grossAmountPaise: number;
-  } | null;
   raisedBy: { id: string; email: string; profile: { fullName: string; username: string } | null };
   againstUser: {
     id: string;
@@ -345,7 +241,6 @@ interface AdminReportRow {
   targetUser: { email: string; profile: { fullName: string } | null } | null;
   assignmentRequest: { id: string; title: string; status: string } | null;
   job: { id: string; jobStatus: string } | null;
-  college: { name: string };
 }
 
 interface AdminAuditLogRow {
@@ -359,22 +254,32 @@ interface AdminAuditLogRow {
   adminUser: { email: string; profile: { fullName: string } | null };
 }
 
+interface AdminMonetisationDashboard {
+  config: MonetisationConfigSummary & { updatedAt: string };
+  plans: PlanDefinitionItem[];
+  totalActiveUsers: number;
+  subscriptionSummary: Array<{ planId: string; status: string; count: number }>;
+}
+
 export function AdminDashboardClient() {
   const { showToast } = useToast();
+  const [nowMs] = useState(() => Date.now());
   const [tab, setTab] = useState<AdminTab>("overview");
   const [loading, setLoading] = useState(true);
-
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
 
-  // Users state
+  // Users
   const [userSearch, setUserSearch] = useState("");
   const [userStatusFilter, setUserStatusFilter] = useState("");
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [selectedUserDetail, setSelectedUserDetail] = useState<AdminUserDetail | null>(null);
   const [suspendTarget, setSuspendTarget] = useState<AdminUserRow | null>(null);
   const [suspendReason, setSuspendReason] = useState("");
+  const [restrictDays, setRestrictDays] = useState("");
+  const [warningTarget, setWarningTarget] = useState<AdminUserRow | null>(null);
+  const [warningReason, setWarningReason] = useState("");
 
-  // Jobs & Requests state
+  // Jobs & Requests
   const [jobSubView, setJobSubView] = useState<"jobs" | "requests">("jobs");
   const [jobFilter, setJobFilter] = useState("ALL");
   const [jobSearch, setJobSearch] = useState("");
@@ -385,27 +290,29 @@ export function AdminDashboardClient() {
   const [moderateAction, setModerateAction] = useState<"CLOSE" | "REMOVE" | "RESTORE">("REMOVE");
   const [moderateReason, setModerateReason] = useState("");
 
-  // Payments state
-  const [paySubView, setPaySubView] = useState<"orders" | "webhooks" | "events">("orders");
-  const [payModeFilter, setPayModeFilter] = useState("");
-  const [payStatusFilter, setPayStatusFilter] = useState("");
-  const [paySearch, setPaySearch] = useState("");
-  const [payments, setPayments] = useState<AdminPaymentRow[]>([]);
-  const [webhooks, setWebhooks] = useState<AdminWebhookRow[]>([]);
-  const [paymentEvents, setPaymentEvents] = useState<AdminPaymentEventRow[]>([]);
-  const [simulatingOrder, setSimulatingOrder] = useState<string | null>(null);
-
-  // Disputes state
+  // Disputes
   const [disputeFilter, setDisputeFilter] = useState("");
   const [disputes, setDisputes] = useState<AdminDisputeRow[]>([]);
   const [resolveTarget, setResolveTarget] = useState<AdminDisputeRow | null>(null);
-  const [resolveStatus, setResolveStatus] = useState<DisputeStatus>("RESOLVED_REFUND");
-  const [resolveDecision, setResolveDecision] =
-    useState<DisputeResolutionDecision>("REFUND_CLIENT");
+  const [resolveStatus, setResolveStatus] = useState<DisputeStatus>("RESOLVED");
+  const [resolveDecision, setResolveDecision] = useState<DisputeResolutionDecision>("NO_FAULT");
+  const [targetJobStatus, setTargetJobStatus] = useState("RESTORE_PRE_DISPUTE");
   const [resolveNotes, setResolveNotes] = useState("");
   const [resolveAdminNotes, setResolveAdminNotes] = useState("");
+  const [disputeWarnUserId, setDisputeWarnUserId] = useState("");
+  const [disputeNoShowUserId, setDisputeNoShowUserId] = useState("");
+  const [disputeRestrictUserId, setDisputeRestrictUserId] = useState("");
+  const [disputeRestrictDays, setDisputeRestrictDays] = useState("7");
+  const [disputeSuspendUserId, setDisputeSuspendUserId] = useState("");
 
-  // Reports & Audit Logs state
+  // Monetisation Admin
+  const [monetisationData, setMonetisationData] = useState<AdminMonetisationDashboard | null>(null);
+  const [cfgClientFeeInr, setCfgClientFeeInr] = useState("");
+  const [cfgMakerWeeklyInr, setCfgMakerWeeklyInr] = useState("");
+  const [cfgNotes, setCfgNotes] = useState("");
+  const [savingMonetisation, setSavingMonetisation] = useState(false);
+
+  // Reports & Audit
   const [reports, setReports] = useState<AdminReportRow[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLogRow[]>([]);
   const [sweepingReminders, setSweepingReminders] = useState(false);
@@ -459,35 +366,6 @@ export function AdminDashboardClient() {
     }
   }, [jobFilter, jobSearch, jobSubView]);
 
-  const loadPaymentsData = useCallback(async () => {
-    if (paySubView === "orders") {
-      const params = new URLSearchParams({ limit: "30" });
-      if (payModeFilter) params.set("paymentMode", payModeFilter);
-      if (payStatusFilter === "DISPUTED") {
-        params.set("disputedOnly", "true");
-      } else if (payStatusFilter) {
-        params.set("status", payStatusFilter);
-      }
-      if (paySearch.trim()) params.set("search", paySearch.trim());
-      const res = await apiRequest<{ orders: AdminPaymentRow[] }>(
-        `/api/admin/platform/payments?${params.toString()}`,
-      );
-      setPayments(res.orders);
-    } else if (paySubView === "webhooks") {
-      const res = await apiRequest<{ webhooks: AdminWebhookRow[] }>(
-        "/api/admin/platform/webhooks?limit=40",
-      );
-      setWebhooks(res.webhooks);
-    } else {
-      const params = new URLSearchParams({ limit: "50" });
-      if (payModeFilter) params.set("paymentMode", payModeFilter);
-      const res = await apiRequest<{ events: AdminPaymentEventRow[] }>(
-        `/api/admin/platform/payment-events?${params.toString()}`,
-      );
-      setPaymentEvents(res.events);
-    }
-  }, [payModeFilter, paySearch, payStatusFilter, paySubView]);
-
   const loadDisputes = useCallback(async () => {
     const params = new URLSearchParams({ limit: "30" });
     if (disputeFilter) params.set("status", disputeFilter);
@@ -496,6 +374,22 @@ export function AdminDashboardClient() {
     );
     setDisputes(res.disputes);
   }, [disputeFilter]);
+
+  const loadMonetisation = useCallback(async () => {
+    const res = await apiRequest<AdminMonetisationDashboard>("/api/admin/platform/monetisation");
+    setMonetisationData(res);
+    setCfgClientFeeInr(
+      res.config.clientRequestFeePaise !== null
+        ? String(res.config.clientRequestFeePaise / 100)
+        : "",
+    );
+    setCfgMakerWeeklyInr(
+      res.config.makerWeeklyPricePaise !== null
+        ? String(res.config.makerWeeklyPricePaise / 100)
+        : "",
+    );
+    setCfgNotes(res.config.notes ?? "");
+  }, []);
 
   const loadReportsAndLogs = useCallback(async () => {
     const [repRes, logRes] = await Promise.all([
@@ -517,12 +411,12 @@ export function AdminDashboardClient() {
     const timer = setTimeout(() => {
       if (tab === "users") void loadUsers();
       if (tab === "jobs") void loadJobsAndRequests();
-      if (tab === "payments") void loadPaymentsData();
       if (tab === "disputes") void loadDisputes();
+      if (tab === "monetisation") void loadMonetisation();
       if (tab === "reports") void loadReportsAndLogs();
     }, 0);
     return () => clearTimeout(timer);
-  }, [tab, loadUsers, loadJobsAndRequests, loadPaymentsData, loadDisputes, loadReportsAndLogs]);
+  }, [tab, loadUsers, loadJobsAndRequests, loadDisputes, loadMonetisation, loadReportsAndLogs]);
 
   async function handleInspectUser(userId: string) {
     try {
@@ -542,26 +436,63 @@ export function AdminDashboardClient() {
   async function handleToggleUserStatus(e: FormEvent) {
     e.preventDefault();
     if (!suspendTarget) return;
-    const nextStatus = suspendTarget.accountStatus === "SUSPENDED" ? "ACTIVE" : "SUSPENDED";
+    const days = restrictDays.trim() ? Number(restrictDays) : undefined;
+    const nextStatus =
+      days !== undefined
+        ? suspendTarget.accountStatus === "SUSPENDED"
+          ? "SUSPENDED"
+          : "ACTIVE"
+        : suspendTarget.accountStatus === "SUSPENDED"
+          ? "ACTIVE"
+          : "SUSPENDED";
     try {
       await apiRequest(`/api/admin/platform/users/${encodeURIComponent(suspendTarget.id)}/status`, {
         method: "PATCH",
         body: {
           accountStatus: nextStatus,
           reason: suspendReason.trim(),
+          ...(days ? { restrictDays: days } : {}),
         },
       });
       showToast({
         tone: "success",
-        title: nextStatus === "SUSPENDED" ? "User suspended" : "User reactivated",
+        title: days ? `Restricted account for ${days} days` : `Account updated to ${nextStatus}`,
       });
       setSuspendTarget(null);
       setSuspendReason("");
+      setRestrictDays("");
       await Promise.all([loadUsers(), loadOverview()]);
     } catch (error) {
       showToast({
         tone: "error",
-        title: "Could not update user status",
+        title: "Could not update account",
+        description: error instanceof ApiClientError ? error.message : "Check reason length.",
+      });
+    }
+  }
+
+  async function handleIssueWarning(e: FormEvent) {
+    e.preventDefault();
+    if (!warningTarget) return;
+    try {
+      await apiRequest(
+        `/api/admin/platform/users/${encodeURIComponent(warningTarget.id)}/warnings`,
+        {
+          method: "POST",
+          body: {
+            reason: warningReason.trim(),
+            severity: "WARNING",
+          },
+        },
+      );
+      showToast({ tone: "success", title: "Warning issued and audited" });
+      setWarningTarget(null);
+      setWarningReason("");
+      await Promise.all([loadUsers(), loadOverview()]);
+    } catch (error) {
+      showToast({
+        tone: "error",
+        title: "Could not issue warning",
         description: error instanceof ApiClientError ? error.message : "Check reason length.",
       });
     }
@@ -590,10 +521,7 @@ export function AdminDashboardClient() {
         `/api/admin/platform/assignments/${encodeURIComponent(moderateTarget.id)}/moderate`,
         {
           method: "PATCH",
-          body: {
-            action: moderateAction,
-            reason: moderateReason.trim(),
-          },
+          body: { action: moderateAction, reason: moderateReason.trim() },
         },
       );
       showToast({ tone: "success", title: `Listing ${moderateAction.toLowerCase()}d` });
@@ -609,30 +537,6 @@ export function AdminDashboardClient() {
     }
   }
 
-  async function handleAdminSimulateMock(orderId: string, action: string) {
-    setSimulatingOrder(orderId);
-    try {
-      await apiRequest(`/api/admin/platform/payments/${encodeURIComponent(orderId)}/simulate`, {
-        method: "POST",
-        body: { action, reason: `Admin console demo trigger (${action})` },
-      });
-      showToast({
-        tone: "success",
-        title: `DEMO simulation applied: ${action}`,
-        description: `Order ${orderId} updated.`,
-      });
-      await Promise.all([loadPaymentsData(), loadOverview()]);
-    } catch (error) {
-      showToast({
-        tone: "error",
-        title: "Simulation blocked",
-        description: error instanceof ApiClientError ? error.message : "Could not simulate.",
-      });
-    } finally {
-      setSimulatingOrder(null);
-    }
-  }
-
   async function handleResolveDispute(e: FormEvent) {
     e.preventDefault();
     if (!resolveTarget) return;
@@ -644,15 +548,29 @@ export function AdminDashboardClient() {
           body: {
             status: resolveStatus,
             decision: resolveDecision,
+            targetJobStatus,
             resolutionNote: resolveNotes.trim(),
             ...(resolveAdminNotes.trim() ? { adminNotes: resolveAdminNotes.trim() } : {}),
+            ...(disputeWarnUserId ? { issueWarningForUserId: disputeWarnUserId } : {}),
+            ...(disputeNoShowUserId ? { recordNoShowForUserId: disputeNoShowUserId } : {}),
+            ...(disputeRestrictUserId
+              ? {
+                  restrictUserId: disputeRestrictUserId,
+                  restrictDays: Number(disputeRestrictDays) || 7,
+                }
+              : {}),
+            ...(disputeSuspendUserId ? { suspendUserId: disputeSuspendUserId } : {}),
           },
         },
       );
-      showToast({ tone: "success", title: "Dispute updated and logged" });
+      showToast({ tone: "success", title: "Dispute resolution recorded & audited" });
       setResolveTarget(null);
       setResolveNotes("");
       setResolveAdminNotes("");
+      setDisputeWarnUserId("");
+      setDisputeNoShowUserId("");
+      setDisputeRestrictUserId("");
+      setDisputeSuspendUserId("");
       await Promise.all([loadDisputes(), loadOverview()]);
     } catch (error) {
       showToast({
@@ -660,6 +578,42 @@ export function AdminDashboardClient() {
         title: "Could not resolve dispute",
         description: error instanceof ApiClientError ? error.message : "Check details.",
       });
+    }
+  }
+
+  async function handleSaveMonetisation(e: FormEvent) {
+    e.preventDefault();
+    setSavingMonetisation(true);
+    try {
+      const clientFeePaise = cfgClientFeeInr.trim()
+        ? Math.round(Number(cfgClientFeeInr) * 100)
+        : null;
+      const makerWeeklyPaise = cfgMakerWeeklyInr.trim()
+        ? Math.round(Number(cfgMakerWeeklyInr) * 100)
+        : null;
+      await apiRequest("/api/admin/platform/monetisation/config", {
+        method: "PATCH",
+        body: {
+          launchModeEnabled: false,
+          clientRequestFeePaise: clientFeePaise,
+          makerWeeklyPricePaise: makerWeeklyPaise,
+          notes: cfgNotes.trim() || null,
+        },
+      });
+      await loadMonetisation();
+      showToast({
+        tone: "success",
+        title: "Monetisation configuration saved",
+        description: "Free Launch remains active while paid collection stays disabled.",
+      });
+    } catch (error) {
+      showToast({
+        tone: "error",
+        title: "Could not save monetisation settings",
+        description: error instanceof ApiClientError ? error.message : "Please try again.",
+      });
+    } finally {
+      setSavingMonetisation(false);
     }
   }
 
@@ -713,27 +667,24 @@ export function AdminDashboardClient() {
     }
   }
 
-  const isMockActive = overview?.paymentEnvironment.paymentMode === "MOCK";
-
   return (
     <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="lime">Platform Admin Console</Badge>
-            {overview && (
-              <Badge tone={isMockActive ? "butter" : "sky"}>
-                {isMockActive
-                  ? "DEMO / SIMULATED PAYMENT MODE"
-                  : "CASHFREE SANDBOX MODE (NO LIVE MONEY)"}
-              </Badge>
-            )}
+            <Badge tone="sky">Direct UPI / Cash Handover Model</Badge>
+            <Badge tone="butter">
+              {(overview?.monetisation.freeLaunchActive ?? true)
+                ? "FREE LAUNCH ACTIVE (₹0)"
+                : "MONETISATION ENABLED"}
+            </Badge>
           </div>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#171717] sm:text-3xl">
-            CampusOS Operations & Governance
+            CampusOS Trust, Accountability &amp; Governance
           </h1>
           <p className="mt-1 text-sm text-[#57534E]">
-            Monitor students, assignments, payments, Easy Split payouts, disputes, and audit logs.
+            Monitor students, agreements, handovers, disputes, warnings, no-shows, and plan configs.
           </p>
         </div>
 
@@ -756,8 +707,8 @@ export function AdminDashboardClient() {
               void loadOverview();
               if (tab === "users") void loadUsers();
               if (tab === "jobs") void loadJobsAndRequests();
-              if (tab === "payments") void loadPaymentsData();
               if (tab === "disputes") void loadDisputes();
+              if (tab === "monetisation") void loadMonetisation();
               if (tab === "reports") void loadReportsAndLogs();
             }}
           >
@@ -772,14 +723,14 @@ export function AdminDashboardClient() {
         {(
           [
             { id: "overview", label: "Overview", icon: BarChart3 },
-            { id: "users", label: "Users", icon: Users },
+            { id: "users", label: "Users & Sanctions", icon: Users },
             { id: "jobs", label: "Jobs & Listings", icon: BriefcaseBusiness },
-            { id: "payments", label: "Payments & Webhooks", icon: Wallet },
             {
               id: "disputes",
               label: `Disputes${overview?.kpis.openDisputes ? ` (${overview.kpis.openDisputes})` : ""}`,
               icon: Scale,
             },
+            { id: "monetisation", label: "Monetisation & Plans", icon: Coins },
             {
               id: "reports",
               label: `Reports & Audit${overview?.kpis.openReports ? ` (${overview.kpis.openReports})` : ""}`,
@@ -816,6 +767,11 @@ export function AdminDashboardClient() {
             </Card>
           ) : (
             <>
+              <div className="flex items-start gap-2.5 rounded-2xl border border-[#E7E5E0] bg-[#DCEEFF]/40 p-4 text-xs text-[#171717]">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" />
+                <p>{overview.trustModel.disclaimer}</p>
+              </div>
+
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <Card className="p-4">
                   <p className="text-xs font-medium text-[#78716C]">Registered / Active Students</p>
@@ -826,12 +782,13 @@ export function AdminDashboardClient() {
                     </span>
                   </p>
                   <p className="mt-1 text-xs text-[#78716C]">
-                    {overview.kpis.suspendedUsers} suspended
+                    {overview.kpis.restrictedUsers} restricted · {overview.kpis.suspendedUsers}{" "}
+                    suspended
                   </p>
                 </Card>
 
                 <Card className="p-4">
-                  <p className="text-xs font-medium text-[#78716C]">Requests & Bids</p>
+                  <p className="text-xs font-medium text-[#78716C]">Requests &amp; Bids</p>
                   <p className="mt-1 text-2xl font-bold text-[#171717]">
                     {overview.kpis.totalRequests}{" "}
                     <span className="text-sm font-medium text-[#57534E]">requests</span>
@@ -842,126 +799,32 @@ export function AdminDashboardClient() {
                 </Card>
 
                 <Card className="p-4">
-                  <p className="text-xs font-medium text-[#78716C]">Marketplace Jobs</p>
+                  <p className="text-xs font-medium text-[#78716C]">Handovers &amp; Completions</p>
                   <p className="mt-1 text-2xl font-bold text-[#171717]">
-                    {overview.kpis.totalJobs}{" "}
+                    {overview.kpis.completedJobs}{" "}
                     <span className="text-sm font-medium text-[#57534E]">
-                      ({overview.kpis.inProgressJobs} active)
+                      / {overview.kpis.totalJobs} jobs
                     </span>
                   </p>
                   <p className="mt-1 text-xs text-[#78716C]">
-                    {overview.kpis.completedJobs} completed · {overview.kpis.cancelledJobs}{" "}
-                    cancelled · {overview.kpis.disputedJobs} disputed
+                    {overview.kpis.handoverScheduledJobs} scheduled ·{" "}
+                    {overview.kpis.awaitingConfirmationJobs} awaiting mutual confirm
                   </p>
                 </Card>
 
                 <Card className="p-4">
-                  <p className="text-xs font-medium text-[#78716C]">Combined Fee & Volume</p>
+                  <p className="text-xs font-medium text-[#78716C]">Disputes &amp; Sanctions</p>
                   <p className="mt-1 text-2xl font-bold text-[#171717]">
-                    {formatInrFromPaise(overview.kpis.paymentVolumePaise)}
+                    {overview.kpis.openDisputes}{" "}
+                    <span className="text-sm font-medium text-[#57534E]">open disputes</span>
                   </p>
                   <p className="mt-1 text-xs text-[#78716C]">
-                    Fees: {formatInrFromPaise(overview.kpis.platformFeesPaise)} · Refunds:{" "}
-                    {formatInrFromPaise(overview.kpis.refundTotalPaise)}
+                    {overview.kpis.totalWarnings} warnings · {overview.kpis.totalNoShows} verified
+                    no-shows
                   </p>
                 </Card>
               </div>
 
-              {/* Separated Mock vs Cashfree Sandbox summary */}
-              <div className="grid gap-4 lg:grid-cols-2">
-                <Card className="border-[#EAB308]/40 bg-[#FFFDF2] p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <FlaskConical className="h-4 w-4 text-[#854D0E]" />
-                      <h2 className="text-sm font-semibold text-[#171717]">
-                        DEMO / SIMULATED Financials (MOCK)
-                      </h2>
-                    </div>
-                    <Badge tone="butter">Simulated Only</Badge>
-                  </div>
-                  <div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-                    <div>
-                      <p className="text-[#78716C]">Volume</p>
-                      <p className="mt-0.5 font-semibold text-[#171717]">
-                        {formatInrFromPaise(overview.financialsByMode.MOCK.paymentVolumePaise)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[#78716C]">Platform Fees</p>
-                      <p className="mt-0.5 font-semibold text-[#171717]">
-                        {formatInrFromPaise(overview.financialsByMode.MOCK.platformFeesPaise)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[#78716C]">Pending Payouts</p>
-                      <p className="mt-0.5 font-semibold text-[#171717]">
-                        {formatInrFromPaise(overview.financialsByMode.MOCK.pendingSettlementPaise)}{" "}
-                        ({overview.financialsByMode.MOCK.pendingSettlementsCount})
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[#78716C]">Settled / Refunds</p>
-                      <p className="mt-0.5 font-semibold text-[#171717]">
-                        {formatInrFromPaise(overview.financialsByMode.MOCK.settledPaise)} /{" "}
-                        {formatInrFromPaise(overview.financialsByMode.MOCK.refundTotalPaise)}
-                      </p>
-                    </div>
-                  </div>
-                </Card>
-
-                <Card className="border-[#0284C7]/30 bg-[#F4FAFF] p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <IndianRupee className="h-4 w-4 text-[#0369A1]" />
-                      <h2 className="text-sm font-semibold text-[#171717]">
-                        Cashfree Sandbox Financials (SANDBOX)
-                      </h2>
-                    </div>
-                    <Badge tone="sky">Sandbox Test API</Badge>
-                  </div>
-                  <div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-                    <div>
-                      <p className="text-[#78716C]">Volume</p>
-                      <p className="mt-0.5 font-semibold text-[#171717]">
-                        {formatInrFromPaise(
-                          overview.financialsByMode.CASHFREE_SANDBOX.paymentVolumePaise,
-                        )}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[#78716C]">Platform Fees</p>
-                      <p className="mt-0.5 font-semibold text-[#171717]">
-                        {formatInrFromPaise(
-                          overview.financialsByMode.CASHFREE_SANDBOX.platformFeesPaise,
-                        )}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[#78716C]">Pending Payouts</p>
-                      <p className="mt-0.5 font-semibold text-[#171717]">
-                        {formatInrFromPaise(
-                          overview.financialsByMode.CASHFREE_SANDBOX.pendingSettlementPaise,
-                        )}{" "}
-                        ({overview.financialsByMode.CASHFREE_SANDBOX.pendingSettlementsCount})
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[#78716C]">Settled / Refunds</p>
-                      <p className="mt-0.5 font-semibold text-[#171717]">
-                        {formatInrFromPaise(
-                          overview.financialsByMode.CASHFREE_SANDBOX.settledPaise,
-                        )}{" "}
-                        /{" "}
-                        {formatInrFromPaise(
-                          overview.financialsByMode.CASHFREE_SANDBOX.refundTotalPaise,
-                        )}
-                      </p>
-                    </div>
-                  </div>
-                </Card>
-              </div>
-
-              {/* Charts */}
               <div className="grid gap-4 lg:grid-cols-2">
                 <MiniBarChart
                   title="User Registrations (14d)"
@@ -976,15 +839,13 @@ export function AdminDashboardClient() {
                   barColor="#E9DFFF"
                 />
                 <MiniBarChart
-                  title="Completed Jobs (14d)"
-                  subtitle="Client-approved deliveries per day"
+                  title="Mutually Completed Jobs (14d)"
+                  subtitle="Jobs confirmed by both client and maker"
                   points={overview.charts.completedJobsOverTime}
                   barColor="#C8F36A"
                 />
-                <PaymentVolumeChart points={overview.charts.paymentVolumeOverTime} />
+                <JobStatusDistributionCard points={overview.charts.jobStatusDistribution} />
               </div>
-
-              <JobStatusDistributionCard points={overview.charts.jobStatusDistribution} />
             </>
           )}
         </div>
@@ -995,7 +856,7 @@ export function AdminDashboardClient() {
         <div className="space-y-4">
           <Card className="p-4">
             <div className="flex flex-wrap items-center gap-3">
-              <div className="relative flex-1 min-w-[220px]">
+              <div className="relative min-w-[220px] flex-1">
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#78716C]" />
                 <Input
                   value={userSearch}
@@ -1025,70 +886,89 @@ export function AdminDashboardClient() {
               <thead className="border-b border-[#E7E5E0] bg-[#FAFAF8] text-xs uppercase text-[#78716C]">
                 <tr>
                   <th className="px-4 py-3">Student</th>
-                  <th className="px-4 py-3">College</th>
-                  <th className="px-4 py-3">Activity</th>
+                  <th className="px-4 py-3">Activity &amp; Record</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F4F3EF]">
-                {users.map((u) => (
-                  <tr key={u.id} className="hover:bg-[#FAFAF8]">
-                    <td className="px-4 py-3">
-                      <p className="font-semibold text-[#171717]">
-                        {u.profile?.fullName ?? "Student"}{" "}
-                        {u.platformRole === "PLATFORM_ADMIN" && (
-                          <Badge tone="lavender">ADMIN</Badge>
+                {users.map((u) => {
+                  const isRestricted =
+                    Boolean(u.restrictedUntil) && new Date(u.restrictedUntil!).getTime() > nowMs;
+                  return (
+                    <tr key={u.id} className="hover:bg-[#FAFAF8]">
+                      <td className="px-4 py-3">
+                        <p className="font-semibold text-[#171717]">
+                          {u.profile?.fullName ?? "Student"}{" "}
+                          {u.platformRole === "PLATFORM_ADMIN" && (
+                            <Badge tone="lavender">ADMIN</Badge>
+                          )}
+                        </p>
+                        <p className="text-xs text-[#57534E]">
+                          {u.email} {u.profile?.username ? `· @${u.profile.username}` : ""}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-[#57534E]">
+                        {u._count.assignmentRequests} reqs · {u._count.bids} bids ·{" "}
+                        {u._count.warningsReceived} warn · {u._count.noShowRecords} no-shows
+                        {u.reportsCount > 0 && (
+                          <span className="ml-1.5 font-semibold text-[#991B1B]">
+                            · {u.reportsCount} report(s)
+                          </span>
                         )}
-                      </p>
-                      <p className="text-xs text-[#57534E]">
-                        {u.email} {u.profile?.username ? `· @${u.profile.username}` : ""}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-[#57534E]">
-                      {u.memberships[0]?.college.shortName || u.memberships[0]?.college.name || "—"}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-[#57534E]">
-                      {u._count.assignmentRequests} reqs · {u._count.bids} bids ·{" "}
-                      {u._count.requesterAgreements + u._count.providerAgreements} jobs
-                      {u.reportsCount > 0 && (
-                        <span className="ml-1.5 font-semibold text-[#991B1B]">
-                          · {u.reportsCount} report(s)
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      <Badge tone={u.accountStatus === "SUSPENDED" ? "coral" : "lime"}>
-                        {u.accountStatus}
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="inline-flex gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => void handleInspectUser(u.id)}
-                        >
-                          Inspect
-                        </Button>
-                        {u.platformRole !== "PLATFORM_ADMIN" && (
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1">
+                          <Badge tone={u.accountStatus === "SUSPENDED" ? "coral" : "lime"}>
+                            {u.accountStatus}
+                          </Badge>
+                          {isRestricted && <Badge tone="butter">RESTRICTED</Badge>}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex flex-wrap justify-end gap-2">
                           <Button
                             type="button"
                             size="sm"
-                            variant={u.accountStatus === "SUSPENDED" ? "primary" : "danger"}
-                            onClick={() => {
-                              setSuspendTarget(u);
-                              setSuspendReason("");
-                            }}
+                            variant="secondary"
+                            onClick={() => void handleInspectUser(u.id)}
                           >
-                            {u.accountStatus === "SUSPENDED" ? "Reactivate" : "Suspend"}
+                            Inspect
                           </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                          {u.platformRole !== "PLATFORM_ADMIN" && (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => {
+                                  setWarningTarget(u);
+                                  setWarningReason("");
+                                }}
+                              >
+                                Warn
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={u.accountStatus === "SUSPENDED" ? "primary" : "danger"}
+                                onClick={() => {
+                                  setSuspendTarget(u);
+                                  setSuspendReason("");
+                                  setRestrictDays("");
+                                }}
+                              >
+                                {u.accountStatus === "SUSPENDED"
+                                  ? "Reactivate"
+                                  : "Restrict / Suspend"}
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </Card>
@@ -1155,8 +1035,11 @@ export function AdminDashboardClient() {
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge tone="sky">{job.jobStatus}</Badge>
-                        <Badge tone={job.paymentState === "DISPUTED" ? "coral" : "lavender"}>
-                          {job.paymentState}
+                        {job.handoverMethod && (
+                          <Badge tone="lavender">Handover: {job.handoverMethod}</Badge>
+                        )}
+                        <Badge tone="neutral">
+                          {job._count.handoverConfirmations}/2 confirmations
                         </Badge>
                         {job.isOverdue && <Badge tone="coral">OVERDUE</Badge>}
                       </div>
@@ -1170,22 +1053,14 @@ export function AdminDashboardClient() {
                         <LocalDateTime iso={job.agreedDeadline} />
                       </p>
                     </div>
-                    <div className="flex gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => void handleInspectJob(job.id)}
-                      >
-                        Inspect Chat & Submissions
-                      </Button>
-                      <Link
-                        href={`/jobs/${job.id}/pay`}
-                        className="inline-flex items-center gap-1 rounded-full border border-[#E7E5E0] bg-white px-3 py-1.5 text-xs font-medium text-[#171717] hover:bg-[#F4F3EF]"
-                      >
-                        Payment <ExternalLink className="h-3 w-3" />
-                      </Link>
-                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void handleInspectJob(job.id)}
+                    >
+                      Inspect Agreement, Chat &amp; Confirmations
+                    </Button>
                   </div>
                 </Card>
               ))}
@@ -1208,11 +1083,6 @@ export function AdminDashboardClient() {
                         {formatInrFromPaise(r.budgetPaise)} · {r._count.bids} bids ·{" "}
                         {r._count.moderationReports} reports
                       </p>
-                      {r.moderationReason && (
-                        <p className="mt-1 text-xs text-[#991B1B]">
-                          Moderation note: {r.moderationReason}
-                        </p>
-                      )}
                     </div>
                     <div className="flex gap-2">
                       {r.status !== "DELETED" ? (
@@ -1251,246 +1121,11 @@ export function AdminDashboardClient() {
         </div>
       )}
 
-      {/* TAB 4: PAYMENTS & WEBHOOKS */}
-      {tab === "payments" && (
-        <div className="space-y-4">
-          <Card className="p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={paySubView === "orders" ? "primary" : "secondary"}
-                  onClick={() => setPaySubView("orders")}
-                >
-                  Orders & Payouts
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={paySubView === "webhooks" ? "primary" : "secondary"}
-                  onClick={() => setPaySubView("webhooks")}
-                >
-                  Webhook Logs & Duplicates
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={paySubView === "events" ? "primary" : "secondary"}
-                  onClick={() => setPaySubView("events")}
-                >
-                  Financial Event Timeline
-                </Button>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <select
-                  value={payModeFilter}
-                  onChange={(e) => setPayModeFilter(e.target.value)}
-                  className="rounded-full border border-[#E7E5E0] bg-white px-3 py-1.5 text-xs"
-                >
-                  <option value="">All modes</option>
-                  <option value="MOCK">MOCK (Demo)</option>
-                  <option value="CASHFREE_SANDBOX">CASHFREE_SANDBOX</option>
-                </select>
-                {paySubView === "orders" && (
-                  <>
-                    <select
-                      value={payStatusFilter}
-                      onChange={(e) => setPayStatusFilter(e.target.value)}
-                      className="rounded-full border border-[#E7E5E0] bg-white px-3 py-1.5 text-xs"
-                    >
-                      <option value="">All statuses</option>
-                      <option value="PAID">PAID</option>
-                      <option value="FAILED">FAILED</option>
-                      <option value="REFUNDED">REFUNDED</option>
-                      <option value="DISPUTED">DISPUTED</option>
-                    </select>
-                    <Input
-                      value={paySearch}
-                      onChange={(e) => setPaySearch(e.target.value)}
-                      placeholder="Order ID, email, vendor, UTR..."
-                      className="w-44"
-                    />
-                  </>
-                )}
-                <Button type="button" size="sm" onClick={() => void loadPaymentsData()}>
-                  Load
-                </Button>
-              </div>
-            </div>
-          </Card>
-
-          {paySubView === "orders" && (
-            <div className="space-y-3">
-              {payments.map((o) => (
-                <Card key={o.id} className="p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge tone={o.paymentMode === "MOCK" ? "butter" : "sky"}>
-                          {o.paymentMode === "MOCK" ? "DEMO SIMULATED" : "CASHFREE SANDBOX"}
-                        </Badge>
-                        <Badge tone={o.status === "PAID" ? "lime" : "neutral"}>{o.status}</Badge>
-                        <Badge tone={o.splitStatus === "SETTLED" ? "lime" : "lavender"}>
-                          Split: {o.splitStatus}
-                        </Badge>
-                        {o.job.disputes.length > 0 && <Badge tone="coral">DISPUTED</Badge>}
-                      </div>
-                      <p className="text-sm font-semibold text-[#171717]">
-                        {o.job.assignmentRequest.title} ·{" "}
-                        <code className="text-xs">{o.orderId}</code>
-                      </p>
-                      <p className="text-xs text-[#57534E]">
-                        Gross {formatInrFromPaise(o.grossAmountPaise)} · Fee{" "}
-                        {formatInrFromPaise(o.platformFeePaise)} · Maker{" "}
-                        {formatInrFromPaise(o.makerSharePaise)} · Refunded{" "}
-                        {formatInrFromPaise(o.refundedAmountPaise)}
-                      </p>
-                      <p className="text-xs text-[#78716C]">
-                        Payer: {o.payer.email} → Maker: {o.payee.email}
-                        {o.cfOrderId ? ` · CF Order: ${o.cfOrderId}` : ""}
-                        {o.splitSettlement?.vendorId
-                          ? ` · Vendor: ${o.splitSettlement.vendorId}`
-                          : ""}
-                        {o.splitSettlement?.utr ? ` · UTR: ${o.splitSettlement.utr}` : ""}
-                      </p>
-                    </div>
-
-                    {o.paymentMode === "MOCK" && isMockActive && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {o.status !== "PAID" && o.status !== "REFUNDED" && (
-                          <>
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={simulatingOrder === o.orderId}
-                              onClick={() =>
-                                void handleAdminSimulateMock(o.orderId, "PAYMENT_SUCCESS")
-                              }
-                            >
-                              Demo Pay Success
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="danger"
-                              disabled={simulatingOrder === o.orderId}
-                              onClick={() =>
-                                void handleAdminSimulateMock(o.orderId, "PAYMENT_FAILED")
-                              }
-                            >
-                              Demo Pay Fail
-                            </Button>
-                          </>
-                        )}
-                        {o.status === "PAID" && o.splitStatus !== "SETTLED" && (
-                          <>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="secondary"
-                              disabled={simulatingOrder === o.orderId}
-                              onClick={() =>
-                                void handleAdminSimulateMock(o.orderId, "SETTLEMENT_SUCCESS")
-                              }
-                            >
-                              Demo Settle Maker
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="danger"
-                              disabled={simulatingOrder === o.orderId}
-                              onClick={() =>
-                                void handleAdminSimulateMock(o.orderId, "SETTLEMENT_FAILED")
-                              }
-                            >
-                              Demo Settle Fail
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </Card>
-              ))}
-            </div>
-          )}
-
-          {paySubView === "webhooks" && (
-            <Card className="overflow-x-auto p-0">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#E7E5E0] bg-[#FAFAF8] uppercase text-[#78716C]">
-                  <tr>
-                    <th className="px-4 py-3">Event Type</th>
-                    <th className="px-4 py-3">Order / Vendor</th>
-                    <th className="px-4 py-3">Signature</th>
-                    <th className="px-4 py-3">Duplicates</th>
-                    <th className="px-4 py-3">Timestamp</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#F4F3EF]">
-                  {webhooks.map((w) => (
-                    <tr key={w.id}>
-                      <td className="px-4 py-3 font-medium text-[#171717]">
-                        {w.eventType}
-                        {w.processingError && <p className="text-[#991B1B]">{w.processingError}</p>}
-                      </td>
-                      <td className="px-4 py-3 text-[#57534E]">
-                        {w.orderId ?? "—"} {w.vendorId ? `(${w.vendorId})` : ""}
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge tone={w.signatureVerified ? "lime" : "coral"}>
-                          {w.signatureVerified ? "Verified" : "Invalid"}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-3">
-                        {w.isDuplicateAttempt ? (
-                          <Badge tone="butter">Duplicate ({w.duplicateCount}x)</Badge>
-                        ) : (
-                          "0"
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-[#78716C]">
-                        <LocalDateTime iso={w.createdAt} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </Card>
-          )}
-
-          {paySubView === "events" && (
-            <div className="space-y-2">
-              {paymentEvents.map((ev) => (
-                <Card key={ev.id} className="p-3.5 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone={ev.paymentMode === "MOCK" ? "butter" : "sky"}>
-                        {ev.paymentMode}
-                      </Badge>
-                      <Badge tone="neutral">{ev.eventType}</Badge>
-                      <span className="font-semibold text-[#171717]">
-                        {ev.job.assignmentRequest.title}
-                      </span>
-                    </div>
-                    <LocalDateTime iso={ev.createdAt} />
-                  </div>
-                  <p className="mt-1 text-[#57534E]">{ev.message}</p>
-                </Card>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 5: DISPUTES */}
+      {/* TAB 4: DISPUTES & ACCOUNTABILITY */}
       {tab === "disputes" && (
         <div className="space-y-4">
           <Card className="p-4">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <select
                   value={disputeFilter}
@@ -1500,17 +1135,16 @@ export function AdminDashboardClient() {
                   <option value="">All disputes</option>
                   <option value="OPEN">Open</option>
                   <option value="UNDER_REVIEW">Under Review</option>
-                  <option value="RESOLVED_REFUND">Resolved (Refund)</option>
-                  <option value="RESOLVED_RELEASE">Resolved (Release)</option>
-                  <option value="REJECTED">Rejected</option>
+                  <option value="RESOLVED">Resolved</option>
+                  <option value="DISMISSED">Dismissed</option>
                 </select>
                 <Button type="button" size="sm" onClick={() => void loadDisputes()}>
                   Filter
                 </Button>
               </div>
               <p className="text-xs text-[#57534E]">
-                Resolving a dispute logs the audit decision without automatically moving live
-                Cashfree funds.
+                Offline UPI/cash transfers are self-reported and cannot be independently verified by
+                admins. Raising a dispute does not auto-assign guilt.
               </p>
             </div>
           </Card>
@@ -1524,7 +1158,7 @@ export function AdminDashboardClient() {
               {disputes.map((d) => (
                 <Card key={d.id} className="p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1.5">
+                    <div className="space-y-2 flex-1 min-w-[260px]">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge
                           tone={
@@ -1533,12 +1167,11 @@ export function AdminDashboardClient() {
                         >
                           {d.status}
                         </Badge>
+                        <Badge tone="neutral">{d.reasonCategory.replaceAll("_", " ")}</Badge>
                         {d.decision && <Badge tone="lavender">{d.decision}</Badge>}
-                        {d.paymentOrder && (
-                          <Badge tone={d.paymentOrder.paymentMode === "MOCK" ? "butter" : "sky"}>
-                            {d.paymentOrder.orderId} · {d.paymentOrder.status}
-                          </Badge>
-                        )}
+                        <Badge tone="sky">
+                          Confirmations: {d.job.handoverConfirmations.length}/2
+                        </Badge>
                       </div>
                       <h3 className="text-base font-semibold text-[#171717]">
                         {d.job.assignmentRequest.title} (
@@ -1553,8 +1186,24 @@ export function AdminDashboardClient() {
                       <p className="rounded-xl border border-[#E7E5E0] bg-[#FAFAF8] p-3 text-sm text-[#171717]">
                         {d.reason}
                       </p>
-                      {d.evidenceNotes && (
-                        <p className="text-xs text-[#57534E]">Evidence: {d.evidenceNotes}</p>
+                      {d.respondentResponse && (
+                        <p className="rounded-xl border border-[#E7E5E0] bg-white p-3 text-xs text-[#171717]">
+                          <strong>Counterparty response:</strong> {d.respondentResponse}
+                        </p>
+                      )}
+                      {d.evidenceAttachments.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {d.evidenceAttachments.map((att) => (
+                            <a
+                              key={att.id}
+                              href={`${publicEnv.NEXT_PUBLIC_API_URL}${att.downloadUrl}?download=1`}
+                              className="inline-flex items-center gap-1 rounded-full border border-[#E7E5E0] bg-white px-3 py-1 text-xs font-medium text-[#171717] hover:bg-[#F4F3EF]"
+                            >
+                              <Download className="h-3 w-3" />
+                              {att.originalFilename}
+                            </a>
+                          ))}
+                        </div>
                       )}
                       {d.resolutionNote && (
                         <p className="text-xs font-medium text-[#166534]">
@@ -1569,26 +1218,148 @@ export function AdminDashboardClient() {
                         size="sm"
                         onClick={() => {
                           setResolveTarget(d);
-                          setResolveStatus(
-                            d.status === "OPEN" ? "UNDER_REVIEW" : "RESOLVED_REFUND",
-                          );
+                          setResolveStatus(d.status === "OPEN" ? "UNDER_REVIEW" : "RESOLVED");
+                          setResolveDecision("NO_FAULT");
                           setResolveNotes(d.resolutionNote ?? "");
                           setResolveAdminNotes(d.adminNotes ?? "");
+                          setDisputeWarnUserId("");
+                          setDisputeNoShowUserId("");
+                          setDisputeRestrictUserId("");
+                          setDisputeSuspendUserId("");
                         }}
                       >
-                        Record Decision
+                        Review &amp; Resolve
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => void handleInspectJob(d.jobId)}
+                      >
+                        Inspect Messages &amp; History
                       </Button>
                       <Link
                         href={`/jobs/${d.jobId}`}
                         className="inline-flex items-center justify-center gap-1 rounded-full border border-[#E7E5E0] px-3 py-1.5 text-xs font-medium hover:bg-[#F4F3EF]"
                       >
-                        View Job <ExternalLink className="h-3 w-3" />
+                        Job Page <ExternalLink className="h-3 w-3" />
                       </Link>
                     </div>
                   </div>
                 </Card>
               ))}
             </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: MONETISATION & PLANS */}
+      {tab === "monetisation" && (
+        <div className="space-y-4">
+          {!monetisationData ? (
+            <Card className="p-8 text-center text-sm text-[#57534E]">
+              Loading monetisation configuration...
+            </Card>
+          ) : (
+            <>
+              <Card className="p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-semibold text-[#171717]">
+                      Launch Mode &amp; Future Pricing Configuration
+                    </h2>
+                    <p className="text-xs text-[#57534E]">
+                      Paid features remain disabled during Free Launch. Configure the optional
+                      future client request fee and Maker Weekly price for rollout when ready.
+                    </p>
+                  </div>
+                  <Badge tone={monetisationData.config.freeLaunchActive ? "lime" : "coral"}>
+                    {monetisationData.config.freeLaunchActive
+                      ? "FREE LAUNCH ACTIVE (PAID DISABLED)"
+                      : "PAID MODE ACTIVE"}
+                  </Badge>
+                </div>
+
+                <form onSubmit={(e) => void handleSaveMonetisation(e)} className="space-y-4">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <FormField
+                      id="mon-client-fee"
+                      label="Future Client Per-Request Fee (INR, optional)"
+                      helperText="Leave empty while pricing is Price TBD (currently ₹0 during Free Launch)"
+                    >
+                      <Input
+                        id="mon-client-fee"
+                        type="number"
+                        min={0}
+                        step="1"
+                        value={cfgClientFeeInr}
+                        onChange={(e) => setCfgClientFeeInr(e.target.value)}
+                        placeholder="Not set yet (TBD)"
+                      />
+                    </FormField>
+
+                    <FormField
+                      id="mon-maker-weekly"
+                      label="Future Maker Weekly Membership Price (INR, optional)"
+                      helperText="Leave empty while final weekly pricing is undecided."
+                    >
+                      <Input
+                        id="mon-maker-weekly"
+                        type="number"
+                        min={1}
+                        step="1"
+                        value={cfgMakerWeeklyInr}
+                        onChange={(e) => setCfgMakerWeeklyInr(e.target.value)}
+                        placeholder="Not set yet"
+                      />
+                    </FormField>
+                  </div>
+
+                  <FormField id="mon-notes" label="Launch notes">
+                    <Input
+                      id="mon-notes"
+                      value={cfgNotes}
+                      onChange={(e) => setCfgNotes(e.target.value)}
+                    />
+                  </FormField>
+
+                  <div className="flex justify-end">
+                    <Button type="submit" variant="lime" loading={savingMonetisation}>
+                      Save Configuration (Keep Free Launch Active)
+                    </Button>
+                  </div>
+                </form>
+              </Card>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                {monetisationData.plans.map((p) => {
+                  const activeCount =
+                    monetisationData.subscriptionSummary.find(
+                      (s) => s.planId === p.id && s.status === "ACTIVE",
+                    )?.count ?? 0;
+                  return (
+                    <Card key={p.id} className="p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-[#171717]">{p.name}</span>
+                        <Badge tone={p.isActive ? "lime" : "neutral"}>
+                          {p.isActive ? "Active" : "Defined · Disabled"}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-[#57534E]">{p.description}</p>
+                      <p className="text-xs font-medium text-[#171717]">
+                        Price:{" "}
+                        {p.pricePaise === null
+                          ? "TBD"
+                          : p.pricePaise === 0
+                            ? "₹0"
+                            : formatInrFromPaise(p.pricePaise)}{" "}
+                        · Active members: {activeCount}
+                      </p>
+                    </Card>
+                  );
+                })}
+              </div>
+            </>
           )}
         </div>
       )}
@@ -1602,26 +1373,18 @@ export function AdminDashboardClient() {
               Formula-injection sanitized CSV exports logged in Admin Audit History.
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
-              {(
-                [
-                  "payments",
-                  "settlements",
-                  "refunds",
-                  "disputes",
-                  "jobs",
-                  "users",
-                  "audit-logs",
-                ] as const
-              ).map((type) => (
-                <a
-                  key={type}
-                  href={`${publicEnv.NEXT_PUBLIC_API_URL}/api/admin/platform/export?type=${type}`}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E7E5E0] bg-[#FAFAF8] px-3.5 py-2 text-xs font-semibold text-[#171717] transition-colors hover:bg-[#C8F36A]"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Export {type}
-                </a>
-              ))}
+              {(["disputes", "warnings", "no-shows", "jobs", "users", "audit-logs"] as const).map(
+                (type) => (
+                  <a
+                    key={type}
+                    href={`${publicEnv.NEXT_PUBLIC_API_URL}/api/admin/platform/export?type=${type}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#E7E5E0] bg-[#FAFAF8] px-3.5 py-2 text-xs font-semibold text-[#171717] transition-colors hover:bg-[#C8F36A]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Export {type}
+                  </a>
+                ),
+              )}
             </div>
           </Card>
 
@@ -1657,7 +1420,7 @@ export function AdminDashboardClient() {
                             variant="danger"
                             onClick={() => void handleResolveReport(rep, "REVIEWED", true)}
                           >
-                            Remove Listing & Resolve
+                            Remove Listing &amp; Resolve
                           </Button>
                         )}
                         <Button
@@ -1708,17 +1471,15 @@ export function AdminDashboardClient() {
         }
       >
         {selectedUserDetail && (
-          <div className="space-y-3 text-xs">
+          <div className="max-h-96 space-y-3 overflow-y-auto text-xs">
             <p className="text-[#57534E]">
               {selectedUserDetail.email} · {selectedUserDetail.accountStatus} ·{" "}
               {selectedUserDetail.platformRole}
             </p>
             <div className="grid grid-cols-2 gap-2">
               <div className="rounded-xl bg-[#FAFAF8] p-2.5">
-                <strong>Requests:</strong> {selectedUserDetail.assignmentRequests.length}
-              </div>
-              <div className="rounded-xl bg-[#FAFAF8] p-2.5">
-                <strong>Bids:</strong> {selectedUserDetail.bids.length}
+                <strong>Requests / Bids:</strong> {selectedUserDetail.assignmentRequests.length} /{" "}
+                {selectedUserDetail.bids.length}
               </div>
               <div className="rounded-xl bg-[#FAFAF8] p-2.5">
                 <strong>Jobs (Client/Maker):</strong>{" "}
@@ -1726,44 +1487,77 @@ export function AdminDashboardClient() {
                 {selectedUserDetail.providerAgreements.length}
               </div>
               <div className="rounded-xl bg-[#FAFAF8] p-2.5">
-                <strong>Reviews received:</strong> {selectedUserDetail.reviewsReceived.length}
+                <strong>Warnings:</strong> {selectedUserDetail.warningsReceived.length}
+              </div>
+              <div className="rounded-xl bg-[#FAFAF8] p-2.5">
+                <strong>Verified No-Shows:</strong> {selectedUserDetail.noShowRecords.length}
               </div>
             </div>
-            <div>
-              <p className="font-semibold text-[#171717]">Recent Job Activities</p>
-              <div className="mt-1 max-h-40 space-y-1 overflow-y-auto">
-                {selectedUserDetail.jobActivities.map((act) => (
-                  <div key={act.id} className="rounded-lg bg-[#FAFAF8] p-2">
-                    {act.type}: {act.message ?? "—"}
-                  </div>
-                ))}
+            {selectedUserDetail.warningsReceived.length > 0 && (
+              <div>
+                <p className="font-semibold text-[#171717]">Warnings</p>
+                <div className="mt-1 space-y-1">
+                  {selectedUserDetail.warningsReceived.map((w) => (
+                    <div key={w.id} className="rounded-lg bg-[#FFF8DB] p-2">
+                      [{w.severity}] {w.reason}
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
+            {selectedUserDetail.noShowRecords.length > 0 && (
+              <div>
+                <p className="font-semibold text-[#171717]">No-Show Records</p>
+                <div className="mt-1 space-y-1">
+                  {selectedUserDetail.noShowRecords.map((n) => (
+                    <div key={n.id} className="rounded-lg bg-[#FFE7E7] p-2">
+                      [{n.role}] {n.notes}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </Dialog>
 
-      {/* Suspend / Reactivate Modal */}
+      {/* Suspend / Restrict Modal */}
       <Dialog
         open={Boolean(suspendTarget)}
         onClose={() => setSuspendTarget(null)}
         title={
           suspendTarget?.accountStatus === "SUSPENDED"
             ? "Reactivate Student Account"
-            : "Suspend Student Account"
+            : "Restrict or Suspend Account"
         }
       >
         <form onSubmit={(e) => void handleToggleUserStatus(e)} className="space-y-4">
           <p className="text-xs text-[#57534E]">
             Target account: <strong>{suspendTarget?.email}</strong>
           </p>
+          {suspendTarget?.accountStatus !== "SUSPENDED" && (
+            <FormField
+              label="Temporary restriction days (leave blank to suspend account)"
+              id="restrict-days"
+            >
+              <Input
+                id="restrict-days"
+                type="number"
+                min={1}
+                max={90}
+                value={restrictDays}
+                onChange={(e) => setRestrictDays(e.target.value)}
+                placeholder="e.g. 7 days (optional)"
+              />
+            </FormField>
+          )}
           <FormField label="Audit reason" id="suspend-reason">
             <Textarea
               id="suspend-reason"
               rows={3}
               value={suspendReason}
               onChange={(e) => setSuspendReason(e.target.value)}
-              placeholder="Document why this account is being suspended or reactivated..."
+              placeholder="Document why this action is being recorded..."
               required
             />
           </FormField>
@@ -1777,6 +1571,37 @@ export function AdminDashboardClient() {
             >
               Confirm Action
             </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Issue Warning Modal */}
+      <Dialog
+        open={Boolean(warningTarget)}
+        onClose={() => setWarningTarget(null)}
+        title="Issue Account Warning"
+      >
+        <form onSubmit={(e) => void handleIssueWarning(e)} className="space-y-4">
+          <p className="text-xs text-[#57534E]">
+            Warning for: <strong>{warningTarget?.email}</strong>
+          </p>
+          <FormField label="Warning message" id="warn-reason">
+            <Textarea
+              id="warn-reason"
+              rows={3}
+              value={warningReason}
+              onChange={(e) => setWarningReason(e.target.value)}
+              placeholder="Describe the verified policy or handover issue (min 5 characters)..."
+              minLength={5}
+              maxLength={600}
+              required
+            />
+          </FormField>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setWarningTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit">Issue Warning</Button>
           </div>
         </form>
       </Dialog>
@@ -1816,7 +1641,7 @@ export function AdminDashboardClient() {
       <Dialog
         open={Boolean(selectedJobDetail)}
         onClose={() => setSelectedJobDetail(null)}
-        title="Admin Job Inspection"
+        title="Admin Job & Chat Inspection"
       >
         {selectedJobDetail && (
           <div className="max-h-96 space-y-3 overflow-y-auto text-xs">
@@ -1825,16 +1650,17 @@ export function AdminDashboardClient() {
                 {
                   id: selectedJobDetail.id,
                   jobStatus: selectedJobDetail.jobStatus,
-                  paymentState: selectedJobDetail.paymentState,
-                  submissionsCount: Array.isArray(selectedJobDetail.submissions)
-                    ? selectedJobDetail.submissions.length
-                    : 0,
+                  agreedPricePaise: selectedJobDetail.agreedPricePaise,
+                  handoverMethod: selectedJobDetail.handoverMethod,
+                  handoverLocation: selectedJobDetail.handoverLocation,
+                  handoverConfirmations: selectedJobDetail.handoverConfirmations,
+                  amendments: selectedJobDetail.amendments,
                   recentChatMessages:
                     (
                       selectedJobDetail.conversation as {
                         messages?: Array<{ type: string; body: string | null; createdAt: string }>;
                       } | null
-                    )?.messages?.slice(0, 6) ?? [],
+                    )?.messages?.slice(0, 10) ?? [],
                 },
                 null,
                 2,
@@ -1848,70 +1674,176 @@ export function AdminDashboardClient() {
       <Dialog
         open={Boolean(resolveTarget)}
         onClose={() => setResolveTarget(null)}
-        title="Dispute Decision & Audit Record"
+        title="Dispute Review, Resolution & Sanctions"
       >
-        <form onSubmit={(e) => void handleResolveDispute(e)} className="space-y-4">
-          <div className="rounded-xl border border-[#EAB308]/35 bg-[#FFFDF2] p-3 text-xs text-[#854D0E]">
-            <ShieldAlert className="mr-1 inline h-3.5 w-3.5" />
-            Recording a decision updates the dispute audit trail and job state. Real Cashfree
-            refunds or splits must still be executed via the verified payment gateway controls.
-          </div>
-          <FormField label="Next Dispute Status" id="dispute-status">
-            <select
-              id="dispute-status"
-              value={resolveStatus}
-              onChange={(e) => setResolveStatus(e.target.value as DisputeStatus)}
-              className="w-full rounded-2xl border border-[#E7E5E0] bg-white px-3 py-2 text-sm"
+        {resolveTarget && (
+          <form
+            onSubmit={(e) => void handleResolveDispute(e)}
+            className="max-h-[75vh] space-y-3.5 overflow-y-auto pr-1"
+          >
+            <div className="rounded-xl border border-[#EAB308]/35 bg-[#FFFDF2] p-3 text-xs text-[#854D0E]">
+              <ShieldAlert className="mr-1 inline h-3.5 w-3.5" />
+              Offline UPI/cash payments are self-reported and cannot be verified by admins. Record
+              fair decisions based on messages, submission history, and handover confirmations.
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField label="Next Dispute Status" id="dispute-status">
+                <Select
+                  id="dispute-status"
+                  value={resolveStatus}
+                  onChange={(e) => setResolveStatus(e.target.value as DisputeStatus)}
+                >
+                  <option value="UNDER_REVIEW">UNDER_REVIEW</option>
+                  <option value="RESOLVED">RESOLVED</option>
+                  <option value="DISMISSED">DISMISSED</option>
+                </Select>
+              </FormField>
+              <FormField label="Resolution Decision" id="dispute-decision">
+                <Select
+                  id="dispute-decision"
+                  value={resolveDecision}
+                  onChange={(e) => setResolveDecision(e.target.value as DisputeResolutionDecision)}
+                >
+                  <option value="NO_FAULT">NO_FAULT</option>
+                  <option value="MAKER_AT_FAULT">MAKER_AT_FAULT</option>
+                  <option value="CLIENT_AT_FAULT">CLIENT_AT_FAULT</option>
+                  <option value="MUTUAL_SETTLEMENT">MUTUAL_SETTLEMENT</option>
+                  <option value="JOB_CANCELLED">JOB_CANCELLED</option>
+                  <option value="DISMISSED">DISMISSED</option>
+                </Select>
+              </FormField>
+            </div>
+
+            <FormField
+              label="Job Status Outcome (if resolving/dismissing)"
+              id="dispute-job-outcome"
             >
-              <option value="UNDER_REVIEW">UNDER_REVIEW</option>
-              <option value="RESOLVED_REFUND">RESOLVED_REFUND</option>
-              <option value="RESOLVED_RELEASE">RESOLVED_RELEASE</option>
-              <option value="REJECTED">REJECTED</option>
-            </select>
-          </FormField>
-          <FormField label="Resolution Decision" id="dispute-decision">
-            <select
-              id="dispute-decision"
-              value={resolveDecision}
-              onChange={(e) => setResolveDecision(e.target.value as DisputeResolutionDecision)}
-              className="w-full rounded-2xl border border-[#E7E5E0] bg-white px-3 py-2 text-sm"
-            >
-              <option value="NO_ACTION">NO_ACTION</option>
-              <option value="REFUND_CLIENT">REFUND_CLIENT</option>
-              <option value="RELEASE_TO_MAKER">RELEASE_TO_MAKER</option>
-              <option value="PARTIAL_SPLIT">PARTIAL_SPLIT</option>
-              <option value="REJECT_DISPUTE">REJECT_DISPUTE</option>
-            </select>
-          </FormField>
-          <FormField label="Public Resolution Note (visible to participants)" id="dispute-note">
-            <Textarea
-              id="dispute-note"
-              rows={3}
-              value={resolveNotes}
-              onChange={(e) => setResolveNotes(e.target.value)}
-              placeholder="Explain the admin resolution clearly..."
-              required
-            />
-          </FormField>
-          <FormField label="Internal Admin Notes (optional)" id="dispute-admin-notes">
-            <Textarea
-              id="dispute-admin-notes"
-              rows={2}
-              value={resolveAdminNotes}
-              onChange={(e) => setResolveAdminNotes(e.target.value)}
-              placeholder="Internal notes for operations team..."
-            />
-          </FormField>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => setResolveTarget(null)}>
-              Cancel
-            </Button>
-            <Button type="submit">
-              <CheckCircle2 className="h-4 w-4" />
-              Save Resolution
-            </Button>
-          </div>
-        </form>
+              <Select
+                id="dispute-job-outcome"
+                value={targetJobStatus}
+                onChange={(e) => setTargetJobStatus(e.target.value)}
+              >
+                <option value="RESTORE_PRE_DISPUTE">Restore pre-dispute status</option>
+                <option value="CANCELLED">Mark job CANCELLED</option>
+                <option value="COMPLETED">Mark job COMPLETED</option>
+                <option value="HANDOVER_SCHEDULED">Return to HANDOVER_SCHEDULED</option>
+                <option value="IN_PROGRESS">Return to IN_PROGRESS</option>
+              </Select>
+            </FormField>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField label="Issue warning to (optional)" id="dispute-warn-user">
+                <Select
+                  id="dispute-warn-user"
+                  value={disputeWarnUserId}
+                  onChange={(e) => setDisputeWarnUserId(e.target.value)}
+                >
+                  <option value="">None</option>
+                  <option value={resolveTarget.raisedById}>
+                    {resolveTarget.raisedBy.profile?.fullName ?? resolveTarget.raisedBy.email}
+                  </option>
+                  <option value={resolveTarget.againstUserId}>
+                    {resolveTarget.againstUser.profile?.fullName ?? resolveTarget.againstUser.email}
+                  </option>
+                </Select>
+              </FormField>
+
+              <FormField label="Record verified no-show for (optional)" id="dispute-noshow-user">
+                <Select
+                  id="dispute-noshow-user"
+                  value={disputeNoShowUserId}
+                  onChange={(e) => setDisputeNoShowUserId(e.target.value)}
+                >
+                  <option value="">None</option>
+                  <option value={resolveTarget.raisedById}>
+                    {resolveTarget.raisedBy.profile?.fullName ?? resolveTarget.raisedBy.email}
+                  </option>
+                  <option value={resolveTarget.againstUserId}>
+                    {resolveTarget.againstUser.profile?.fullName ?? resolveTarget.againstUser.email}
+                  </option>
+                </Select>
+              </FormField>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField label="Temporarily restrict user (optional)" id="dispute-restrict-user">
+                <Select
+                  id="dispute-restrict-user"
+                  value={disputeRestrictUserId}
+                  onChange={(e) => setDisputeRestrictUserId(e.target.value)}
+                >
+                  <option value="">None</option>
+                  <option value={resolveTarget.raisedById}>
+                    {resolveTarget.raisedBy.profile?.fullName ?? resolveTarget.raisedBy.email}
+                  </option>
+                  <option value={resolveTarget.againstUserId}>
+                    {resolveTarget.againstUser.profile?.fullName ?? resolveTarget.againstUser.email}
+                  </option>
+                </Select>
+              </FormField>
+
+              <FormField label="Restriction days" id="dispute-restrict-days">
+                <Input
+                  id="dispute-restrict-days"
+                  type="number"
+                  min={1}
+                  max={90}
+                  value={disputeRestrictDays}
+                  onChange={(e) => setDisputeRestrictDays(e.target.value)}
+                  disabled={!disputeRestrictUserId}
+                />
+              </FormField>
+            </div>
+
+            <FormField label="Suspend user account (optional)" id="dispute-suspend-user">
+              <Select
+                id="dispute-suspend-user"
+                value={disputeSuspendUserId}
+                onChange={(e) => setDisputeSuspendUserId(e.target.value)}
+              >
+                <option value="">None</option>
+                <option value={resolveTarget.raisedById}>
+                  {resolveTarget.raisedBy.profile?.fullName ?? resolveTarget.raisedBy.email}
+                </option>
+                <option value={resolveTarget.againstUserId}>
+                  {resolveTarget.againstUser.profile?.fullName ?? resolveTarget.againstUser.email}
+                </option>
+              </Select>
+            </FormField>
+
+            <FormField label="Public Resolution Note (visible to participants)" id="dispute-note">
+              <Textarea
+                id="dispute-note"
+                rows={3}
+                value={resolveNotes}
+                onChange={(e) => setResolveNotes(e.target.value)}
+                placeholder="Explain the admin decision clearly..."
+                required
+              />
+            </FormField>
+
+            <FormField label="Internal Admin Notes (optional)" id="dispute-admin-notes">
+              <Textarea
+                id="dispute-admin-notes"
+                rows={2}
+                value={resolveAdminNotes}
+                onChange={(e) => setResolveAdminNotes(e.target.value)}
+                placeholder="Internal notes for operations team..."
+              />
+            </FormField>
+
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => setResolveTarget(null)}>
+                Cancel
+              </Button>
+              <Button type="submit">
+                <CheckCircle2 className="h-4 w-4" />
+                Save Decision
+              </Button>
+            </div>
+          </form>
+        )}
       </Dialog>
     </main>
   );

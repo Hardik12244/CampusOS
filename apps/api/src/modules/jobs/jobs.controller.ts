@@ -3,17 +3,23 @@ import { resolveActiveCollege } from "../../middleware/auth.js";
 import { AppError } from "../../middleware/errorHandler.js";
 import type { UploadedFileInput } from "../assignments/assignments.service.js";
 import {
+  confirmHandoverSchema,
   createJobReviewSchema,
   initiateCancellationSchema,
   listJobActivitiesQuerySchema,
   listJobSubmissionsQuerySchema,
   listMyJobsQuerySchema,
+  proposeAmendmentSchema,
+  readyForHandoverSchema,
   requestRevisionSchema,
+  respondAmendmentSchema,
+  scheduleHandoverSchema,
   submitDeliverableSchema,
 } from "./jobs.schemas.js";
 import {
   acceptCancellation,
   approveFinalDelivery,
+  confirmHandoverAndPayment,
   getDeliverableAttachmentForDownload,
   getJobDetails,
   initiateCancellation,
@@ -21,8 +27,12 @@ import {
   listJobReviews,
   listJobSubmissions,
   listMyJobs,
+  markReadyForHandover,
+  proposeAgreementAmendment,
   rejectCancellation,
   requestRevision,
+  respondAgreementAmendment,
+  scheduleHandover,
   startWork,
   submitDeliverable,
   submitJobReview,
@@ -273,5 +283,76 @@ export async function listJobReviewsController(req: Request, res: Response): Pro
   }
 
   const result = await listJobReviews({ jobId, auth: req.auth });
+  res.status(200).json(result);
+}
+
+export async function markReadyForHandoverController(req: Request, res: Response): Promise<void> {
+  if (!req.auth) {
+    throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
+  }
+  const jobId = typeof req.params.jobId === "string" ? req.params.jobId : "";
+  if (!jobId) {
+    throw new AppError(400, "INVALID_JOB_ID", "Job ID is required");
+  }
+  const input = readyForHandoverSchema.parse(req.body);
+  const job = await markReadyForHandover({ jobId, auth: req.auth, note: input?.note });
+  res.status(200).json({ job });
+}
+
+export async function scheduleHandoverController(req: Request, res: Response): Promise<void> {
+  if (!req.auth) {
+    throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
+  }
+  const jobId = typeof req.params.jobId === "string" ? req.params.jobId : "";
+  if (!jobId) {
+    throw new AppError(400, "INVALID_JOB_ID", "Job ID is required");
+  }
+  const input = scheduleHandoverSchema.parse(req.body);
+  const job = await scheduleHandover({ jobId, auth: req.auth, input });
+  res.status(200).json({ job });
+}
+
+export async function confirmHandoverController(req: Request, res: Response): Promise<void> {
+  if (!req.auth) {
+    throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
+  }
+  const jobId = typeof req.params.jobId === "string" ? req.params.jobId : "";
+  if (!jobId) {
+    throw new AppError(400, "INVALID_JOB_ID", "Job ID is required");
+  }
+  const input = confirmHandoverSchema.parse(req.body);
+  const result = await confirmHandoverAndPayment({ jobId, auth: req.auth, input });
+  res.status(200).json(result);
+}
+
+export async function proposeAmendmentController(req: Request, res: Response): Promise<void> {
+  if (!req.auth) {
+    throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
+  }
+  const jobId = typeof req.params.jobId === "string" ? req.params.jobId : "";
+  if (!jobId) {
+    throw new AppError(400, "INVALID_JOB_ID", "Job ID is required");
+  }
+  const input = proposeAmendmentSchema.parse(req.body);
+  const amendment = await proposeAgreementAmendment({ jobId, auth: req.auth, input });
+  res.status(201).json({ amendment });
+}
+
+export async function respondAmendmentController(req: Request, res: Response): Promise<void> {
+  if (!req.auth) {
+    throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
+  }
+  const jobId = typeof req.params.jobId === "string" ? req.params.jobId : "";
+  const amendmentId = typeof req.params.amendmentId === "string" ? req.params.amendmentId : "";
+  if (!jobId || !amendmentId) {
+    throw new AppError(400, "INVALID_PARAMS", "Job ID and amendment ID are required");
+  }
+  const input = respondAmendmentSchema.parse(req.body);
+  const result = await respondAgreementAmendment({
+    jobId,
+    amendmentId,
+    auth: req.auth,
+    input,
+  });
   res.status(200).json(result);
 }

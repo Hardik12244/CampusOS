@@ -13,6 +13,7 @@ import { env } from "../../config/env.js";
 import { AppError } from "../../middleware/errorHandler.js";
 import { generateOpaqueToken, hashToken, timingSafeHexEqual } from "../../utils/crypto.js";
 import { logger } from "../../utils/logger.js";
+import { provisionDefaultLaunchPlansForUser } from "../monetisation/monetisation.service.js";
 import {
   deriveDefaultDisplayName,
   generateUniqueUsername,
@@ -608,7 +609,9 @@ export async function authenticateWithGoogleProfile(
                     memberships: {
                       create: {
                         collegeId: uniquelyMappedCollege.id,
-                        role: CollegeRole.STUDENT,
+                        role: CollegeMembershipStatus.ACTIVE
+                          ? CollegeRole.STUDENT
+                          : CollegeRole.STUDENT,
                         status: CollegeMembershipStatus.ACTIVE,
                         source: CollegeMembershipSource.EMAIL_DOMAIN,
                         verificationStatus: CollegeVerificationStatus.VERIFIED,
@@ -627,6 +630,8 @@ export async function authenticateWithGoogleProfile(
               },
             },
           });
+
+          await provisionDefaultLaunchPlansForUser(tx, user.id);
         }
       }
 
@@ -670,6 +675,8 @@ export async function authenticateWithGoogleProfile(
           emailVerifiedAt: result.refreshedUser.emailVerifiedAt,
           accountStatus: result.refreshedUser.accountStatus,
           platformRole: result.refreshedUser.platformRole,
+          restrictedUntil: result.refreshedUser.restrictedUntil,
+          restrictionReason: result.refreshedUser.restrictionReason,
           hasPassword: Boolean(result.refreshedUser.passwordHash),
           googleLinked: Boolean(result.refreshedUser.googleSub),
           createdAt: result.refreshedUser.createdAt,

@@ -7,7 +7,6 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
-  CreditCard,
   Download,
   ExternalLink,
   FileText,
@@ -28,6 +27,7 @@ import { useState, type FormEvent } from "react";
 import { AttachmentList } from "@/components/assignments/AttachmentList";
 import { JobDeliverableUploader } from "@/components/assignments/JobDeliverableUploader";
 import { JobStatusBadge } from "@/components/assignments/JobStatusBadge";
+import { JobTrustHandoverPanel } from "@/components/assignments/JobTrustHandoverPanel";
 import { LocalDateTime } from "@/components/assignments/LocalDateTime";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
@@ -61,13 +61,19 @@ const ACTIVITY_LABELS: Record<JobActivityType, string> = {
   REVISION_REQUESTED: "Revision requested",
   REVISED_DELIVERABLE_SUBMITTED: "Revised deliverable submitted",
   DELIVERY_APPROVED: "Final delivery approved",
+  AMENDMENT_PROPOSED: "Agreement amendment proposed",
+  AMENDMENT_APPROVED: "Agreement amendment approved",
+  AMENDMENT_REJECTED: "Agreement amendment rejected",
+  READY_FOR_HANDOVER: "Ready for handover",
+  HANDOVER_SCHEDULED: "Handover scheduled",
+  HANDOVER_CONFIRMATION_SUBMITTED: "Handover confirmation submitted",
   CANCELLATION_INITIATED: "Cancellation requested",
   CANCELLATION_ACCEPTED: "Cancellation accepted",
   CANCELLATION_REJECTED: "Cancellation declined",
   REVIEW_SUBMITTED: "Review submitted",
   DISPUTE_OPENED: "Dispute opened",
+  DISPUTE_RESPONSE_ADDED: "Dispute response added",
   DISPUTE_RESOLVED: "Dispute resolved",
-  PAYMENT_UPDATED: "Payment updated",
 };
 
 function ParticipantTile({
@@ -434,11 +440,6 @@ export function JobWorkspaceClient({
               <Badge tone="neutral">
                 {isRequester ? "You are the requester" : "You are the provider"}
               </Badge>
-              {job.paymentState && job.paymentState !== "NOT_REQUIRED" && (
-                <Badge tone={job.paymentState === "DISPUTED" ? "coral" : "lavender"}>
-                  Payment: {job.paymentState.replaceAll("_", " ")}
-                </Badge>
-              )}
             </div>
             <span className="text-xs text-[#78716C]">
               Last activity {formatRelativeTime(job.lastActivityAt)}
@@ -450,13 +451,6 @@ export function JobWorkspaceClient({
               {job.assignmentRequest.title}
             </h1>
             <div className="flex flex-wrap items-center gap-2">
-              <Link
-                href={`/jobs/${job.id}/pay`}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#171717] bg-[#C8F36A] px-3.5 text-xs font-semibold text-[#171717] transition-colors hover:bg-[#bce85d]"
-              >
-                <CreditCard className="h-3.5 w-3.5" />
-                {isRequester ? "Pay & Split Status" : "Payment & Payout Status"}
-              </Link>
               <Button
                 type="button"
                 variant="primary"
@@ -842,6 +836,12 @@ export function JobWorkspaceClient({
               </Card>
             )}
 
+            <JobTrustHandoverPanel
+              job={job}
+              currentUserId={currentUserId}
+              onRefreshJob={refreshDetails}
+            />
+
             {/* Deliverable Submission Version History */}
             <Card padding="lg" className="space-y-4">
               <div className="flex items-center justify-between">
@@ -1011,6 +1011,7 @@ export function JobWorkspaceClient({
 
             {job.jobStatus !== "COMPLETED" &&
               job.jobStatus !== "CANCELLED" &&
+              job.jobStatus !== "DISPUTED" &&
               !activeCancellation && (
                 <Card padding="lg" className="space-y-3">
                   <h2 className="text-base font-semibold text-[#171717]">Need to cancel?</h2>

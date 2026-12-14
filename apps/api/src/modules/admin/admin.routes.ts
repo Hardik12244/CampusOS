@@ -14,25 +14,26 @@ import {
 } from "../../middleware/auth.js";
 import { AppError } from "../../middleware/errorHandler.js";
 import {
-  adminSimulateMockOrderController,
   exportAdminCsvController,
+  getAdminDisputeDetailsController,
   getAdminJobDetailsController,
+  getAdminMonetisationController,
   getAdminOverviewController,
   getAdminRequestDetailsController,
   getAdminUserDetailsController,
+  issueAdminUserWarningController,
   listAdminAuditLogsController,
   listAdminDisputesController,
   listAdminJobsController,
   listAdminModerationReportsController,
-  listAdminPaymentEventsController,
-  listAdminPaymentsController,
   listAdminRequestsController,
   listAdminUsersController,
-  listAdminWebhooksController,
   moderateAdminRequestController,
   resolveAdminDisputeController,
   resolveAdminModerationReportController,
   triggerDeadlineRemindersController,
+  updateAdminMonetisationConfigController,
+  updateAdminPlanDefinitionController,
   updateAdminUserStatusController,
 } from "./admin.platform.controller.js";
 
@@ -76,19 +77,20 @@ platformAdminRouter.get("/overview", getAdminOverviewController);
 platformAdminRouter.get("/users", listAdminUsersController);
 platformAdminRouter.get("/users/:userId", getAdminUserDetailsController);
 platformAdminRouter.patch("/users/:userId/status", updateAdminUserStatusController);
+platformAdminRouter.post("/users/:userId/warnings", issueAdminUserWarningController);
 platformAdminRouter.get("/jobs", listAdminJobsController);
 platformAdminRouter.get("/jobs/:jobId", getAdminJobDetailsController);
 platformAdminRouter.get("/assignments", listAdminRequestsController);
 platformAdminRouter.get("/assignments/:requestId", getAdminRequestDetailsController);
 platformAdminRouter.patch("/assignments/:requestId/moderate", moderateAdminRequestController);
-platformAdminRouter.get("/payments", listAdminPaymentsController);
-platformAdminRouter.get("/webhooks", listAdminWebhooksController);
-platformAdminRouter.get("/payment-events", listAdminPaymentEventsController);
-platformAdminRouter.post("/payments/:orderId/simulate", adminSimulateMockOrderController);
 platformAdminRouter.get("/disputes", listAdminDisputesController);
+platformAdminRouter.get("/disputes/:disputeId", getAdminDisputeDetailsController);
 platformAdminRouter.patch("/disputes/:disputeId/resolve", resolveAdminDisputeController);
 platformAdminRouter.get("/reports", listAdminModerationReportsController);
 platformAdminRouter.patch("/reports/:reportId", resolveAdminModerationReportController);
+platformAdminRouter.get("/monetisation", getAdminMonetisationController);
+platformAdminRouter.patch("/monetisation/config", updateAdminMonetisationConfigController);
+platformAdminRouter.patch("/monetisation/plans/:planId", updateAdminPlanDefinitionController);
 platformAdminRouter.get("/audit-logs", listAdminAuditLogsController);
 platformAdminRouter.get("/export", exportAdminCsvController);
 platformAdminRouter.post("/notifications/deadline-reminders", triggerDeadlineRemindersController);

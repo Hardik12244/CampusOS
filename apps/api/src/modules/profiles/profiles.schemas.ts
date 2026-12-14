@@ -64,8 +64,31 @@ export const updateProfileSchema = z
       .optional(),
     skills: tagArraySchema.optional(),
     interests: tagArraySchema.optional(),
+    upiId: z
+      .union([
+        z
+          .string()
+          .trim()
+          .regex(
+            /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,32}$/,
+            "Enter a valid UPI ID (e.g. name@okaxis)",
+          ),
+        z.literal(""),
+        z.null(),
+      ])
+      .optional()
+      .transform((value) => (value === "" ? null : value)),
+    upiVisibility: z.enum(["PUBLIC", "JOB_PARTICIPANTS_ONLY"]).optional(),
     completeOnboarding: z.boolean().optional(),
   })
   .strict();
 
+export const blockUserBodySchema = z
+  .object({
+    reason: z.string().trim().max(300, "Block reason cannot exceed 300 characters").optional(),
+  })
+  .strict()
+  .optional();
+
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
+export type BlockUserBodyInput = z.infer<typeof blockUserBodySchema>;

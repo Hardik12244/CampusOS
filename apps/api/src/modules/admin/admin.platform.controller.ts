@@ -1,23 +1,30 @@
 import type { Request, Response } from "express";
+import { getPrismaClient } from "@campus-os/database";
 import { AppError } from "../../middleware/errorHandler.js";
+import {
+  adminUpdateMonetisationConfigSchema,
+  adminUpdatePlanSchema,
+} from "../monetisation/monetisation.schemas.js";
+import {
+  getAdminMonetisationDashboard,
+  updateAdminMonetisationConfig,
+  updateAdminPlanDefinition,
+} from "../monetisation/monetisation.service.js";
 import { dispatchUpcomingDeadlineReminders } from "../notifications/notifications.service.js";
-import { mockOrderSimulationSchema, orderIdParamSchema } from "../payments/payments.schemas.js";
-import { simulateMockOrderAction } from "../payments/payments.service.js";
 import {
   generateAdminCsvExport,
   getAdminAssignmentDetails,
+  getAdminDisputeDetails,
   getAdminJobDetails,
   getAdminPlatformOverview,
   getAdminUserDetails,
+  issueAdminUserWarning,
   listAdminAuditLogs,
   listAdminDisputes,
   listAdminJobs,
   listAdminModerationReports,
-  listAdminPaymentEvents,
-  listAdminPayments,
   listAdminAssignmentRequests,
   listAdminUsers,
-  listAdminWebhookEvents,
   moderateAdminAssignmentRequest,
   recordAdminAuditLog,
   resolveAdminDispute,
@@ -28,19 +35,16 @@ import {
   adminAuditLogsQuerySchema,
   adminCsvExportQuerySchema,
   adminDisputesQuerySchema,
+  adminIssueWarningSchema,
   adminJobsQuerySchema,
   adminModerateRequestSchema,
   adminModerationReportsQuerySchema,
-  adminPaymentEventsQuerySchema,
-  adminPaymentsQuerySchema,
   adminRequestsQuerySchema,
   adminResolveDisputeSchema,
   adminResolveModerationReportSchema,
   adminUpdateUserStatusSchema,
   adminUsersQuerySchema,
-  adminWebhooksQuerySchema,
 } from "./admin.schemas.js";
-import { getPrismaClient } from "@campus-os/database";
 
 function requireAdminId(req: Request): string {
   if (!req.auth) {
@@ -124,54 +128,28 @@ export async function moderateAdminRequestController(req: Request, res: Response
   res.json(result);
 }
 
-export async function listAdminPaymentsController(req: Request, res: Response): Promise<void> {
-  const query = adminPaymentsQuerySchema.parse(req.query);
-  const result = await listAdminPayments(query);
-  res.json(result);
-}
-
-export async function listAdminWebhooksController(req: Request, res: Response): Promise<void> {
-  const query = adminWebhooksQuerySchema.parse(req.query);
-  const result = await listAdminWebhookEvents(query);
-  res.json(result);
-}
-
-export async function listAdminPaymentEventsController(req: Request, res: Response): Promise<void> {
-  const query = adminPaymentEventsQuerySchema.parse(req.query);
-  const result = await listAdminPaymentEvents(query);
-  res.json(result);
-}
-
-export async function adminSimulateMockOrderController(req: Request, res: Response): Promise<void> {
-  if (!req.auth) {
-    throw new AppError(401, "UNAUTHORIZED", "Authentication is required");
-  }
-  const { orderId } = orderIdParamSchema.parse(req.params);
-  const input = mockOrderSimulationSchema.parse(req.body);
-  const result = await simulateMockOrderAction({
-    orderId,
-    auth: req.auth,
+export async function issueAdminUserWarningController(req: Request, res: Response): Promise<void> {
+  const adminUserId = requireAdminId(req);
+  const targetUserId = paramId(req, "userId");
+  const input = adminIssueWarningSchema.parse(req.body);
+  const result = await issueAdminUserWarning({
+    adminUserId,
+    targetUserId,
     input,
-    allowParticipantInDev: false,
-  });
-
-  const prisma = getPrismaClient();
-  await recordAdminAuditLog(prisma, {
-    adminUserId: req.auth.user.id,
-    action: `ADMIN_MOCK_${input.action}`,
-    targetType: "PAYMENT_ORDER",
-    targetId: orderId,
-    summary: `Executed DEMO simulation ${input.action} on order ${orderId}`,
-    reason: input.reason ?? "Admin demo payment simulation",
     ipAddress: req.ip,
-  }).catch(() => undefined);
-
-  res.json(result);
+  });
+  res.status(201).json(result);
 }
 
 export async function listAdminDisputesController(req: Request, res: Response): Promise<void> {
   const query = adminDisputesQuerySchema.parse(req.query);
   const result = await listAdminDisputes(query);
+  res.json(result);
+}
+
+export async function getAdminDisputeDetailsController(req: Request, res: Response): Promise<void> {
+  const disputeId = paramId(req, "disputeId");
+  const result = await getAdminDisputeDetails(disputeId);
   res.json(result);
 }
 
@@ -186,6 +164,41 @@ export async function resolveAdminDisputeController(req: Request, res: Response)
     ipAddress: req.ip,
   });
   res.json(result);
+}
+
+export async function getAdminMonetisationController(_req: Request, res: Response): Promise<void> {
+  const result = await getAdminMonetisationDashboard();
+  res.json(result);
+}
+
+export async function updateAdminMonetisationConfigController(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  const adminUserId = requireAdminId(req);
+  const input = adminUpdateMonetisationConfigSchema.parse(req.body);
+  const config = await updateAdminMonetisationConfig({
+    adminUserId,
+    input,
+    ipAddress: req.ip,
+  });
+  res.json({ config });
+}
+
+export async function updateAdminPlanDefinitionController(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  const adminUserId = requireAdminId(req);
+  const planId = paramId(req, "planId");
+  const input = adminUpdatePlanSchema.parse(req.body);
+  const plan = await updateAdminPlanDefinition({
+    adminUserId,
+    planId,
+    input,
+    ipAddress: req.ip,
+  });
+  res.json({ plan });
 }
 
 export async function listAdminModerationReportsController(

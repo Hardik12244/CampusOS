@@ -26,6 +26,8 @@ export interface AuthContext {
     emailVerifiedAt: Date | null;
     accountStatus: AccountStatus;
     platformRole: PlatformRole;
+    restrictedUntil: Date | null;
+    restrictionReason: string | null;
     hasPassword: boolean;
     googleLinked: boolean;
     createdAt: Date;
@@ -59,6 +61,8 @@ export async function resolveAuthenticatedSessionFromToken(
     emailVerifiedAt: Date | string | null;
     accountStatus: AccountStatus;
     platformRole: PlatformRole;
+    restrictedUntil: Date | string | null;
+    restrictionReason: string | null;
     userCreatedAt: Date | string;
     profile:
       | (Omit<Profile, "createdAt" | "updatedAt" | "profileCompletedAt"> & {
@@ -92,6 +96,8 @@ export async function resolveAuthenticatedSessionFromToken(
       u."emailVerifiedAt" AS "emailVerifiedAt",
       u."accountStatus"::text AS "accountStatus",
       u."platformRole"::text AS "platformRole",
+      u."restrictedUntil" AS "restrictedUntil",
+      u."restrictionReason" AS "restrictionReason",
       u."createdAt" AS "userCreatedAt",
       to_jsonb(p.*) AS "profile",
       COALESCE(m."memberships", '[]'::json) AS "memberships"
@@ -167,6 +173,8 @@ export async function resolveAuthenticatedSessionFromToken(
       emailVerifiedAt: row.emailVerifiedAt ? new Date(row.emailVerifiedAt) : null,
       accountStatus: row.accountStatus,
       platformRole: row.platformRole,
+      restrictedUntil: row.restrictedUntil ? new Date(row.restrictedUntil) : null,
+      restrictionReason: row.restrictionReason ?? null,
       hasPassword: Boolean(row.hasPassword),
       googleLinked: Boolean(row.googleLinked),
       createdAt: new Date(row.userCreatedAt),
@@ -275,6 +283,18 @@ export function resolveActiveCollege(req: Request): AuthMembership {
   }
 
   return req.auth.memberships[0]!;
+}
+
+export function assertNotRestricted(auth: AuthContext, actionLabel = "perform this action"): void {
+  if (auth.user.restrictedUntil && auth.user.restrictedUntil.getTime() > Date.now()) {
+    const untilIso = auth.user.restrictedUntil.toISOString().slice(0, 10);
+    const reasonSuffix = auth.user.restrictionReason ? ` (${auth.user.restrictionReason})` : "";
+    throw new AppError(
+      403,
+      "ACCOUNT_RESTRICTED",
+      `Your account is temporarily restricted until ${untilIso} and cannot ${actionLabel}${reasonSuffix}. You can still view existing jobs and respond to open disputes.`,
+    );
+  }
 }
 
 export function hasCollegeAccess(auth: AuthContext, collegeId: string): boolean {

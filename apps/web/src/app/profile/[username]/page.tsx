@@ -1,7 +1,17 @@
-import { Building2, Calendar, CheckCircle2, GraduationCap, Pencil, Star } from "lucide-react";
+import {
+  Building2,
+  Calendar,
+  CheckCircle2,
+  GraduationCap,
+  Pencil,
+  QrCode,
+  ShieldCheck,
+  Star,
+} from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { MessageStudentButton } from "@/components/profile/MessageStudentButton";
+import { ProfileSafetyActions } from "@/components/profile/ProfileSafetyActions";
 import { ReportMembershipButton } from "@/components/profile/ReportMembershipButton";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
@@ -88,6 +98,12 @@ export default async function PublicProfilePage({ params }: PublicProfilePagePro
                     recipientUserId={profile.userId}
                     recipientName={profile.fullName}
                   />
+                  <ProfileSafetyActions
+                    targetUserId={profile.userId}
+                    targetUsername={profile.username}
+                    targetName={profile.fullName}
+                    initialBlocked={Boolean(profile.blockStatus?.isBlockedByViewer)}
+                  />
                   {primaryCollege && (
                     <ReportMembershipButton
                       reportedUserId={profile.userId}
@@ -133,6 +149,67 @@ export default async function PublicProfilePage({ params }: PublicProfilePagePro
               )}
             </div>
           </div>
+        </Card>
+
+        {/* Accountability & Verified Track Record */}
+        <Card padding="lg" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-[#171717]" />
+              <h2 className="text-lg font-semibold text-[#171717]">Verified Track Record</h2>
+            </div>
+            <span className="text-xs text-[#78716C]">
+              Based on confirmed completions &amp; verified admin records only
+            </span>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-4">
+              <p className="text-xs font-medium text-[#57534E]">Completed Jobs</p>
+              <p className="mt-1 text-2xl font-semibold text-[#171717]">
+                {profile.trustStats?.completedJobsCount ?? 0}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-4">
+              <p className="text-xs font-medium text-[#57534E]">Cancellations</p>
+              <p className="mt-1 text-2xl font-semibold text-[#171717]">
+                {profile.trustStats?.cancelledJobsCount ?? 0}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[#E7E5E0] bg-[#FAFAF8] p-4">
+              <p className="text-xs font-medium text-[#57534E]">Verified No-Shows</p>
+              <p className="mt-1 text-2xl font-semibold text-[#171717]">
+                {profile.trustStats?.noShowCount ?? 0}
+              </p>
+            </div>
+          </div>
+
+          {(profile.upiId || profile.upiQrUrl) && (
+            <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-[#E7E5E0] bg-[#ECFAD0]/45 p-4">
+              {profile.upiQrUrl && (
+                <img
+                  src={profile.upiQrUrl}
+                  alt={`${profile.fullName} UPI QR`}
+                  className="h-20 w-20 rounded-xl border border-[#E7E5E0] bg-white object-contain p-1"
+                />
+              )}
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2F5200]">
+                  <QrCode className="h-3.5 w-3.5" />
+                  Direct UPI Details
+                </div>
+                {profile.upiId && (
+                  <p className="mt-1 text-sm font-semibold text-[#171717]">
+                    UPI ID: {profile.upiId}
+                  </p>
+                )}
+                <p className="mt-0.5 text-xs text-[#57534E]">
+                  Offline UPI/cash transfers are direct between students and cannot be verified by
+                  CampusOS.
+                </p>
+              </div>
+            </div>
+          )}
         </Card>
 
         {/* Skills & Interests Bento */}

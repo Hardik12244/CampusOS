@@ -86,9 +86,6 @@ Create a **Web Service** in Render connected to your GitHub repository:
 | `RESEND_API_KEY`                                                                               | `re_...`                               | Resend secret key (required in production)                                           |
 | `OTP_TTL_MINUTES` / `OTP_RESEND_COOLDOWN_SECONDS` / `OTP_MAX_ATTEMPTS`                         | `10` / `60` / `5`                      | Optional OTP expiry, resend cooldown, and brute-force attempt limit overrides        |
 | `DEFAULT_PILOT_COLLEGE_SLUG`                                                                   | `bpit`                                 | Default server-assigned college slug when email domain is unconfigured               |
-| `PAYMENT_MODE`                                                                                 | `sandbox`                              | Defaults to `sandbox` in production (`mock` is blocked at startup; `live` blocked)   |
-| `CASHFREE_ENV` / `CASHFREE_SANDBOX_BASE_URL` / `CASHFREE_API_VERSION`                          | `sandbox` / Sandbox URL / `2025-01-01` | Strict Sandbox-only payment endpoints (`CASHFREE_PLATFORM_FEE_BPS=500`)              |
-| `CASHFREE_CLIENT_ID` / `CASHFREE_CLIENT_SECRET` / `CASHFREE_WEBHOOK_SECRET`                    | Sandbox API credentials                | Backend-only Cashfree Test Mode keys (never inject live keys before underwriting)    |
 | `STORAGE_PROVIDER`                                                                             | `s3`                                   | Required in production                                                               |
 | `S3_REGION` / `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` / `S3_PUBLIC_BASE_URL` | Bucket config                          | S3-compatible avatar storage                                                         |
 

@@ -308,6 +308,23 @@ export async function getOrCreateDirectConversation(params: {
     throw new AppError(400, "CANNOT_MESSAGE_SELF", "You cannot start a conversation with yourself");
   }
 
+  const blockRecord = await prisma.userBlock.findFirst({
+    where: {
+      OR: [
+        { blockerId: senderId, blockedUserId: recipientId },
+        { blockerId: recipientId, blockedUserId: senderId },
+      ],
+    },
+    select: { id: true },
+  });
+  if (blockRecord) {
+    throw new AppError(
+      403,
+      "USER_BLOCKED",
+      "Direct messaging is disabled because one participant has blocked the other",
+    );
+  }
+
   const recipient = await prisma.user.findUnique({
     where: { id: recipientId },
     select: {
@@ -785,6 +802,35 @@ export async function sendMessage(params: {
   }
 
   await assertConversationParticipantId(params.conversationId, senderId);
+
+  const conv = await prisma.conversation.findUnique({
+    where: { id: params.conversationId },
+    select: {
+      type: true,
+      participants: { select: { userId: true } },
+    },
+  });
+  if (conv?.type === ConversationType.DIRECT) {
+    const otherUserId = conv.participants.find((p) => p.userId !== senderId)?.userId;
+    if (otherUserId) {
+      const blockRecord = await prisma.userBlock.findFirst({
+        where: {
+          OR: [
+            { blockerId: senderId, blockedUserId: otherUserId },
+            { blockerId: otherUserId, blockedUserId: senderId },
+          ],
+        },
+        select: { id: true },
+      });
+      if (blockRecord) {
+        throw new AppError(
+          403,
+          "USER_BLOCKED",
+          "You cannot send direct messages while a block is active between participants",
+        );
+      }
+    }
+  }
 
   const uploadedAttachments: UploadedMessageAttachmentMetadata[] = [];
 

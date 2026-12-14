@@ -35,11 +35,7 @@ export const listMessagesQuerySchema = z.object({
 });
 
 export const sendMessageSchema = z.object({
-  body: z
-    .string()
-    .trim()
-    .max(4000, "Messages cannot exceed 4,000 characters")
-    .optional(),
+  body: z.string().trim().max(4000, "Messages cannot exceed 4,000 characters").optional(),
 });
 
 export type ListConversationsQuery = z.infer<typeof listConversationsQuerySchema>;

@@ -17,6 +17,7 @@ import {
   type UploadedAttachmentMetadata,
 } from "../../services/storage/storage.service.js";
 import { createAndDispatchNotification } from "../notifications/notifications.service.js";
+import { assertCanPostAssignment } from "../monetisation/monetisation.service.js";
 import { emitToAssignment } from "../../realtime/socket.js";
 import type {
   AssignmentSortOption,
@@ -388,6 +389,20 @@ export async function createAssignmentRequest(params: {
 
   try {
     const created = await prisma.$transaction(async (tx) => {
+      const requester = await tx.user.findUnique({
+        where: { id: params.requesterId },
+        select: { restrictedUntil: true, restrictionReason: true },
+      });
+      if (requester?.restrictedUntil && requester.restrictedUntil.getTime() > Date.now()) {
+        throw new AppError(
+          403,
+          "ACCOUNT_RESTRICTED",
+          `Your account is temporarily restricted until ${requester.restrictedUntil.toISOString().slice(0, 10)} and cannot post assignment requests.`,
+        );
+      }
+
+      await assertCanPostAssignment(tx, params.requesterId);
+
       return tx.assignmentRequest.create({
         data: {
           id: requestId,

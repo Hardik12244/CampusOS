@@ -44,6 +44,48 @@ export async function deleteAvatarObject(key: string | null | undefined): Promis
   await storageAdapter.deleteObject(key);
 }
 
+export async function uploadUpiQrObject(params: {
+  userId: string;
+  buffer: Buffer;
+  declaredMimeType?: string;
+}): Promise<StorageUploadResult> {
+  const validated = validateAvatarBuffer(params.buffer, params.declaredMimeType);
+  const safeUserId = params.userId.replace(/[^a-zA-Z0-9_-]/g, "");
+  const key = `upi-qrs/${safeUserId}/${crypto.randomUUID()}.${validated.ext}`;
+
+  return storageAdapter.uploadObject({
+    key,
+    buffer: params.buffer,
+    contentType: validated.mimeType,
+    visibility: "public",
+  });
+}
+
+export async function uploadDisputeEvidenceObject(params: {
+  disputeId: string;
+  buffer: Buffer;
+  originalFilename: string;
+  declaredMimeType?: string;
+}): Promise<UploadedAttachmentMetadata> {
+  const validated = validateAttachmentBuffer(params.buffer, params.declaredMimeType);
+  const safeDisputeId = params.disputeId.replace(/[^a-zA-Z0-9_-]/g, "");
+  const key = `disputes/${safeDisputeId}/${crypto.randomUUID()}.${validated.ext}`;
+
+  await storageAdapter.uploadObject({
+    key,
+    buffer: params.buffer,
+    contentType: validated.mimeType,
+    visibility: "private",
+  });
+
+  return {
+    key,
+    originalFilename: sanitizeOriginalFilename(params.originalFilename),
+    mimeType: validated.mimeType,
+    sizeBytes: params.buffer.length,
+  };
+}
+
 export interface UploadedAttachmentMetadata {
   key: string;
   originalFilename: string;

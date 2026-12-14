@@ -1,7 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
-import { PlatformRole } from "./generated/prisma/client.js";
+import {
+  PlanBillingKind,
+  PlanPaymentStatus,
+  PlanRoleScope,
+  PlanSubscriptionStatus,
+  PlatformRole,
+} from "./generated/prisma/client.js";
 import { SEED_COLLEGES, type SeedCollegeRecord } from "./data/colleges.js";
 import { disconnectDatabase, getPrismaClient } from "./index.js";
 
@@ -116,6 +122,194 @@ export async function seedColleges(colleges: readonly SeedCollegeRecord[] = SEED
   console.info(
     `Seeded ${seededCount} colleges (${SEED_COLLEGES.length} configured in dataset). Configured email domains: ${configuredDomainsCount}`,
   );
+
+  await seedMonetisationDefaults();
+}
+
+export async function seedMonetisationDefaults() {
+  const prisma = getPrismaClient();
+
+  const existingConfig = await prisma.monetisationConfig.findUnique({
+    where: { id: "default" },
+  });
+
+  if (!existingConfig) {
+    await prisma.monetisationConfig.create({
+      data: {
+        id: "default",
+        launchModeEnabled: false,
+        clientRequestFeePaise: null,
+        makerWeeklyPricePaise: null,
+        notes:
+          "Initial free launch: all client requests and maker bids are free without restrictions.",
+      },
+    });
+  }
+
+  const config =
+    existingConfig ??
+    (await prisma.monetisationConfig.findUniqueOrThrow({ where: { id: "default" } }));
+
+  const plans = [
+    {
+      id: "client_free",
+      code: "CLIENT_FREE_LAUNCH",
+      name: "Client Free Launch Plan",
+      description:
+        "Post unlimited assignment requests during initial campus launch with full marketplace access.",
+      roleScope: PlanRoleScope.CLIENT,
+      billingKind: PlanBillingKind.FREE,
+      pricePaise: 0,
+      durationDays: null,
+      isDefined: true,
+      isAvailableForPurchase: false,
+      isActive: true,
+      features: [
+        "Post assignment requests at ₹0 during launch",
+        "Compare maker bids and academic profiles",
+        "Mutual agreement & in-person handover tracking",
+        "Direct UPI or cash settlement — zero platform commission",
+      ],
+    },
+    {
+      id: "client_per_request",
+      code: "CLIENT_PAY_PER_REQUEST",
+      name: "Client Future Request Pass",
+      description:
+        "Future pay-per-request platform fee charged only when posting a new assignment request — never per bid or message.",
+      roleScope: PlanRoleScope.CLIENT,
+      billingKind: PlanBillingKind.PER_REQUEST,
+      pricePaise: config.clientRequestFeePaise,
+      durationDays: null,
+      isDefined: true,
+      isAvailableForPurchase: config.launchModeEnabled && config.clientRequestFeePaise !== null,
+      isActive: config.launchModeEnabled && config.clientRequestFeePaise !== null,
+      features: [
+        "Pay-per-request pricing to be finalized (currently ₹0 during Free Launch)",
+        "No charges per bid received or direct messages",
+        "Disabled while CampusOS Free Launch is active",
+      ],
+    },
+    {
+      id: "maker_free",
+      code: "MAKER_FREE_LAUNCH",
+      name: "Maker Free Launch Plan",
+      description:
+        "Submit unlimited bids and receive direct UPI/cash payments from clients during initial launch.",
+      roleScope: PlanRoleScope.MAKER,
+      billingKind: PlanBillingKind.FREE,
+      pricePaise: 0,
+      durationDays: null,
+      isDefined: true,
+      isAvailableForPurchase: false,
+      isActive: true,
+      features: [
+        "Unlimited bids on open assignment requests during launch",
+        "Zero commission on direct UPI or cash handovers",
+        "Verified job history and two-sided student reviews",
+      ],
+    },
+    {
+      id: "maker_weekly",
+      code: "MAKER_WEEKLY_PASS",
+      name: "Maker Weekly Membership",
+      description:
+        "Future 7-day unlimited bidding membership with tracked start date, expiry date, and optional renewal.",
+      roleScope: PlanRoleScope.MAKER,
+      billingKind: PlanBillingKind.WEEKLY_SUBSCRIPTION,
+      pricePaise: config.makerWeeklyPricePaise,
+      durationDays: 7,
+      isDefined: true,
+      isAvailableForPurchase: config.launchModeEnabled && config.makerWeeklyPricePaise !== null,
+      isActive: config.launchModeEnabled && config.makerWeeklyPricePaise !== null,
+      features: [
+        "Unlimited bids during active 7-day membership period",
+        "Clear start and expiry dates with optional renewal",
+        "Final weekly price not yet set — disabled at launch",
+      ],
+    },
+  ];
+
+  for (const plan of plans) {
+    await prisma.planDefinition.upsert({
+      where: { id: plan.id },
+      update: {
+        code: plan.code,
+        name: plan.name,
+        description: plan.description,
+        roleScope: plan.roleScope,
+        billingKind: plan.billingKind,
+        pricePaise: plan.pricePaise,
+        durationDays: plan.durationDays,
+        isDefined: plan.isDefined,
+        isAvailableForPurchase: plan.isAvailableForPurchase,
+        isActive: plan.isActive,
+        features: plan.features,
+      },
+      create: plan,
+    });
+  }
+
+  // Ensure all existing users without active subscriptions receive Free Launch entitlements
+  const users = await prisma.user.findMany({
+    select: {
+      id: true,
+      planSubscriptions: {
+        select: { roleScope: true, status: true },
+      },
+    },
+  });
+
+  for (const user of users) {
+    const hasClientSub = user.planSubscriptions.some((s) => s.roleScope === PlanRoleScope.CLIENT);
+    const hasMakerSub = user.planSubscriptions.some((s) => s.roleScope === PlanRoleScope.MAKER);
+
+    if (!hasClientSub) {
+      await prisma.userPlanSubscription.create({
+        data: {
+          userId: user.id,
+          planId: "client_free",
+          roleScope: PlanRoleScope.CLIENT,
+          status: PlanSubscriptionStatus.ACTIVE,
+          paymentStatus: PlanPaymentStatus.NOT_REQUIRED,
+          renewalEnabled: false,
+        },
+      });
+      await prisma.userPlanHistory.create({
+        data: {
+          userId: user.id,
+          planId: "client_free",
+          roleScope: PlanRoleScope.CLIENT,
+          eventType: "LAUNCH_FREE_ASSIGNED",
+          priceSnapshotPaise: 0,
+          notes: "Default Free Launch Client Plan provisioned",
+        },
+      });
+    }
+
+    if (!hasMakerSub) {
+      await prisma.userPlanSubscription.create({
+        data: {
+          userId: user.id,
+          planId: "maker_free",
+          roleScope: PlanRoleScope.MAKER,
+          status: PlanSubscriptionStatus.ACTIVE,
+          paymentStatus: PlanPaymentStatus.NOT_REQUIRED,
+          renewalEnabled: false,
+        },
+      });
+      await prisma.userPlanHistory.create({
+        data: {
+          userId: user.id,
+          planId: "maker_free",
+          roleScope: PlanRoleScope.MAKER,
+          eventType: "LAUNCH_FREE_ASSIGNED",
+          priceSnapshotPaise: 0,
+          notes: "Default Free Launch Maker Plan provisioned",
+        },
+      });
+    }
+  }
 }
 
 const isDirectExecution =

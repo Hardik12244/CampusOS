@@ -3,41 +3,30 @@ import {
   AssignmentRequestStatus,
   DisputeResolutionDecision,
   DisputeStatus,
+  HandoverParticipantRole,
   JobActivityType,
   JobStatus,
   NotificationType,
-  PaymentEventSource,
-  PaymentMode,
-  PaymentStatus,
   type Prisma,
-  SplitOrderStatus,
   getPrismaClient,
   type PrismaClient,
 } from "@campus-os/database";
 import { AppError } from "../../middleware/errorHandler.js";
 import { postJobSystemMessage } from "../messaging/messaging.service.js";
 import { createAndDispatchNotification } from "../notifications/notifications.service.js";
-import {
-  getConfiguredPaymentModeDb,
-  recordPaymentEvent,
-  syncJobPaymentState,
-} from "../payments/paymentState.js";
-import { getCashfreeSandboxStatus } from "../payments/payments.service.js";
 import type {
   AdminAuditLogsQuery,
   AdminCsvExportQuery,
   AdminDisputesQuery,
+  AdminIssueWarningInput,
   AdminJobsQuery,
   AdminModerateRequestInput,
   AdminModerationReportsQuery,
-  AdminPaymentEventsQuery,
-  AdminPaymentsQuery,
   AdminRequestsQuery,
   AdminResolveDisputeInput,
   AdminResolveModerationReportInput,
   AdminUpdateUserStatusInput,
   AdminUsersQuery,
-  AdminWebhooksQuery,
 } from "./admin.schemas.js";
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
@@ -88,66 +77,60 @@ export async function getAdminPlatformOverview() {
   windowStart.setUTCHours(0, 0, 0, 0);
   windowStart.setUTCDate(windowStart.getUTCDate() - 13);
 
-  const paidStatuses = new Set<PaymentStatus>([
-    PaymentStatus.PAID,
-    PaymentStatus.PARTIALLY_REFUNDED,
-    PaymentStatus.REFUNDED,
-  ]);
-
   interface OverviewCountSummaryRow {
     totalUsers: number;
     activeUsers: number;
     suspendedUsers: number;
+    restrictedUsers: number;
     totalRequests: number;
     openRequests: number;
     totalBids: number;
     totalJobs: number;
     inProgressJobs: number;
+    handoverScheduledJobs: number;
+    awaitingConfirmationJobs: number;
     completedJobs: number;
     cancelledJobs: number;
     disputedJobs: number;
     openDisputes: number;
+    resolvedDisputes: number;
+    totalWarnings: number;
+    totalNoShows: number;
     openModerationReports: number;
     openMembershipReports: number;
   }
 
   const [
     summaryRows,
-    ordersAll,
     recentUsers,
     recentRequests,
     recentCompletedJobs,
     jobStatusGroups,
+    monetisationConfig,
   ] = await Promise.all([
     prisma.$queryRaw<OverviewCountSummaryRow[]>`
       SELECT
         (SELECT COUNT(*)::int FROM "users" WHERE "accountStatus" <> 'DELETED'::"AccountStatus") AS "totalUsers",
         (SELECT COUNT(*)::int FROM "users" WHERE "accountStatus" = 'ACTIVE'::"AccountStatus" AND "emailVerifiedAt" IS NOT NULL) AS "activeUsers",
         (SELECT COUNT(*)::int FROM "users" WHERE "accountStatus" = 'SUSPENDED'::"AccountStatus") AS "suspendedUsers",
+        (SELECT COUNT(*)::int FROM "users" WHERE "restrictedUntil" IS NOT NULL AND "restrictedUntil" > NOW()) AS "restrictedUsers",
         (SELECT COUNT(*)::int FROM "assignment_requests" WHERE "deletedAt" IS NULL) AS "totalRequests",
         (SELECT COUNT(*)::int FROM "assignment_requests" WHERE "deletedAt" IS NULL AND "status" = 'OPEN'::"AssignmentRequestStatus") AS "openRequests",
         (SELECT COUNT(*)::int FROM "bids") AS "totalBids",
         (SELECT COUNT(*)::int FROM "job_agreements") AS "totalJobs",
         (SELECT COUNT(*)::int FROM "job_agreements" WHERE "jobStatus" IN ('AWARDED'::"JobStatus", 'IN_PROGRESS'::"JobStatus", 'SUBMITTED'::"JobStatus", 'REVISION_REQUESTED'::"JobStatus")) AS "inProgressJobs",
+        (SELECT COUNT(*)::int FROM "job_agreements" WHERE "jobStatus" = 'HANDOVER_SCHEDULED'::"JobStatus") AS "handoverScheduledJobs",
+        (SELECT COUNT(*)::int FROM "job_agreements" WHERE "jobStatus" = 'AWAITING_MUTUAL_CONFIRMATION'::"JobStatus") AS "awaitingConfirmationJobs",
         (SELECT COUNT(*)::int FROM "job_agreements" WHERE "jobStatus" = 'COMPLETED'::"JobStatus") AS "completedJobs",
         (SELECT COUNT(*)::int FROM "job_agreements" WHERE "jobStatus" = 'CANCELLED'::"JobStatus") AS "cancelledJobs",
         (SELECT COUNT(DISTINCT "jobId")::int FROM "disputes" WHERE "status" IN ('OPEN'::"DisputeStatus", 'UNDER_REVIEW'::"DisputeStatus")) AS "disputedJobs",
         (SELECT COUNT(*)::int FROM "disputes" WHERE "status" IN ('OPEN'::"DisputeStatus", 'UNDER_REVIEW'::"DisputeStatus")) AS "openDisputes",
+        (SELECT COUNT(*)::int FROM "disputes" WHERE "status" IN ('RESOLVED'::"DisputeStatus", 'DISMISSED'::"DisputeStatus")) AS "resolvedDisputes",
+        (SELECT COUNT(*)::int FROM "user_warnings") AS "totalWarnings",
+        (SELECT COUNT(*)::int FROM "user_no_show_records") AS "totalNoShows",
         (SELECT COUNT(*)::int FROM "moderation_reports" WHERE "status" = 'OPEN'::"CollegeMembershipReportStatus") AS "openModerationReports",
         (SELECT COUNT(*)::int FROM "college_membership_reports" WHERE "status" = 'OPEN'::"CollegeMembershipReportStatus") AS "openMembershipReports"
     `,
-    prisma.jobPaymentOrder.findMany({
-      select: {
-        paymentMode: true,
-        status: true,
-        splitStatus: true,
-        grossAmountPaise: true,
-        platformFeePaise: true,
-        makerSharePaise: true,
-        refundedAmountPaise: true,
-        createdAt: true,
-      },
-    }),
     prisma.user.findMany({
       where: { createdAt: { gte: windowStart } },
       select: { createdAt: true },
@@ -164,84 +147,35 @@ export async function getAdminPlatformOverview() {
       by: ["jobStatus"],
       _count: { _all: true },
     }),
+    prisma.monetisationConfig.findUnique({
+      where: { id: "default" },
+    }),
   ]);
 
   const counts = summaryRows[0] ?? {
     totalUsers: 0,
     activeUsers: 0,
     suspendedUsers: 0,
+    restrictedUsers: 0,
     totalRequests: 0,
     openRequests: 0,
     totalBids: 0,
     totalJobs: 0,
     inProgressJobs: 0,
+    handoverScheduledJobs: 0,
+    awaitingConfirmationJobs: 0,
     completedJobs: 0,
     cancelledJobs: 0,
     disputedJobs: 0,
     openDisputes: 0,
+    resolvedDisputes: 0,
+    totalWarnings: 0,
+    totalNoShows: 0,
     openModerationReports: 0,
     openMembershipReports: 0,
   };
 
-  const makeModeTotals = () => ({
-    ordersCount: 0,
-    paidOrdersCount: 0,
-    paymentVolumePaise: 0,
-    platformFeesPaise: 0,
-    pendingSettlementsCount: 0,
-    pendingSettlementPaise: 0,
-    settledCount: 0,
-    settledPaise: 0,
-    refundTotalPaise: 0,
-    failedPaymentsCount: 0,
-  });
-
-  const financialsByMode = {
-    MOCK: makeModeTotals(),
-    CASHFREE_SANDBOX: makeModeTotals(),
-  };
-
   const dayKeys = buildRecentDayKeys(14);
-  const volumeChartMap = new Map<
-    string,
-    { date: string; mockPaise: number; sandboxPaise: number; platformFeesPaise: number }
-  >(dayKeys.map((date) => [date, { date, mockPaise: 0, sandboxPaise: 0, platformFeesPaise: 0 }]));
-
-  for (const o of ordersAll) {
-    const bucket = financialsByMode[o.paymentMode];
-    bucket.ordersCount += 1;
-
-    if (o.status === PaymentStatus.FAILED) {
-      bucket.failedPaymentsCount += 1;
-    }
-
-    if (paidStatuses.has(o.status)) {
-      bucket.paidOrdersCount += 1;
-      bucket.paymentVolumePaise += o.grossAmountPaise;
-      bucket.platformFeesPaise += o.platformFeePaise;
-      bucket.refundTotalPaise += o.refundedAmountPaise;
-
-      if (o.splitStatus === SplitOrderStatus.SETTLED) {
-        bucket.settledCount += 1;
-        bucket.settledPaise += o.makerSharePaise;
-      } else if (o.status !== PaymentStatus.REFUNDED) {
-        bucket.pendingSettlementsCount += 1;
-        bucket.pendingSettlementPaise += o.makerSharePaise;
-      }
-
-      const key = o.createdAt.toISOString().slice(0, 10);
-      const dayEntry = volumeChartMap.get(key);
-      if (dayEntry) {
-        if (o.paymentMode === PaymentMode.MOCK) {
-          dayEntry.mockPaise += o.grossAmountPaise;
-        } else {
-          dayEntry.sandboxPaise += o.grossAmountPaise;
-        }
-        dayEntry.platformFeesPaise += o.platformFeePaise;
-      }
-    }
-  }
-
   const regMap = new Map<string, number>(dayKeys.map((d) => [d, 0]));
   for (const u of recentUsers) {
     const k = u.createdAt.toISOString().slice(0, 10);
@@ -268,46 +202,43 @@ export async function getAdminPlatformOverview() {
   }
 
   return {
-    paymentEnvironment: getCashfreeSandboxStatus(),
+    trustModel: {
+      settlementType: "DIRECT_UPI_OR_CASH",
+      platformEscrow: false,
+      disclaimer:
+        "Assignments are settled directly between students via UPI or cash during in-person handover. Offline payments are self-reported and cannot be independently verified by CampusOS or administrators.",
+    },
+    monetisation: {
+      launchModeEnabled: monetisationConfig?.launchModeEnabled ?? false,
+      freeLaunchActive: !(monetisationConfig?.launchModeEnabled ?? false),
+      clientRequestFeePaise: monetisationConfig?.clientRequestFeePaise ?? null,
+      makerWeeklyPricePaise: monetisationConfig?.makerWeeklyPricePaise ?? null,
+    },
     kpis: {
       totalUsers: counts.totalUsers,
       activeUsers: counts.activeUsers,
       suspendedUsers: counts.suspendedUsers,
+      restrictedUsers: counts.restrictedUsers,
       totalRequests: counts.totalRequests,
       openRequests: counts.openRequests,
       totalBids: counts.totalBids,
       totalJobs: counts.totalJobs,
       inProgressJobs: counts.inProgressJobs,
+      handoverScheduledJobs: counts.handoverScheduledJobs,
+      awaitingConfirmationJobs: counts.awaitingConfirmationJobs,
       completedJobs: counts.completedJobs,
       cancelledJobs: counts.cancelledJobs,
       disputedJobs: counts.disputedJobs,
       openDisputes: counts.openDisputes,
+      resolvedDisputes: counts.resolvedDisputes,
+      totalWarnings: counts.totalWarnings,
+      totalNoShows: counts.totalNoShows,
       openReports: counts.openModerationReports + counts.openMembershipReports,
-      paymentVolumePaise:
-        financialsByMode.MOCK.paymentVolumePaise +
-        financialsByMode.CASHFREE_SANDBOX.paymentVolumePaise,
-      platformFeesPaise:
-        financialsByMode.MOCK.platformFeesPaise +
-        financialsByMode.CASHFREE_SANDBOX.platformFeesPaise,
-      pendingSettlementsCount:
-        financialsByMode.MOCK.pendingSettlementsCount +
-        financialsByMode.CASHFREE_SANDBOX.pendingSettlementsCount,
-      pendingSettlementPaise:
-        financialsByMode.MOCK.pendingSettlementPaise +
-        financialsByMode.CASHFREE_SANDBOX.pendingSettlementPaise,
-      settledCount:
-        financialsByMode.MOCK.settledCount + financialsByMode.CASHFREE_SANDBOX.settledCount,
-      settledPaise:
-        financialsByMode.MOCK.settledPaise + financialsByMode.CASHFREE_SANDBOX.settledPaise,
-      refundTotalPaise:
-        financialsByMode.MOCK.refundTotalPaise + financialsByMode.CASHFREE_SANDBOX.refundTotalPaise,
     },
-    financialsByMode,
     charts: {
       registrationsOverTime: dayKeys.map((date) => ({ date, count: regMap.get(date) ?? 0 })),
       requestsOverTime: dayKeys.map((date) => ({ date, count: reqMap.get(date) ?? 0 })),
       completedJobsOverTime: dayKeys.map((date) => ({ date, count: compMap.get(date) ?? 0 })),
-      paymentVolumeOverTime: Array.from(volumeChartMap.values()),
       jobStatusDistribution: jobStatusGroups.map((row) => ({
         status: row.jobStatus,
         count: row._count._all,
@@ -361,6 +292,8 @@ export async function listAdminUsers(query: AdminUsersQuery) {
         email: true,
         accountStatus: true,
         platformRole: true,
+        restrictedUntil: true,
+        restrictionReason: true,
         emailVerifiedAt: true,
         createdAt: true,
         profile: {
@@ -388,6 +321,8 @@ export async function listAdminUsers(query: AdminUsersQuery) {
             requesterAgreements: true,
             providerAgreements: true,
             reviewsReceived: true,
+            warningsReceived: true,
+            noShowRecords: true,
             membershipReportsAgainst: true,
             moderationReportsAgainst: true,
           },
@@ -419,6 +354,8 @@ export async function getAdminUserDetails(userId: string) {
       email: true,
       accountStatus: true,
       platformRole: true,
+      restrictedUntil: true,
+      restrictionReason: true,
       emailVerifiedAt: true,
       createdAt: true,
       updatedAt: true,
@@ -426,18 +363,24 @@ export async function getAdminUserDetails(userId: string) {
       memberships: {
         include: { college: { select: { id: true, name: true, shortName: true, slug: true } } },
       },
-      payoutAccounts: {
-        select: {
-          id: true,
-          paymentMode: true,
-          provider: true,
-          cashfreeVendorId: true,
-          accountType: true,
-          status: true,
-          upiVpa: true,
-          bankAccountLast4: true,
-          bankIfsc: true,
-          lastSyncedAt: true,
+      warningsReceived: {
+        orderBy: [{ createdAt: "desc" }],
+        take: 15,
+        include: {
+          issuedBy: { select: { email: true, profile: { select: { fullName: true } } } },
+        },
+      },
+      noShowRecords: {
+        orderBy: [{ createdAt: "desc" }],
+        take: 15,
+        include: {
+          job: { select: { id: true, assignmentRequest: { select: { title: true } } } },
+        },
+      },
+      planSubscriptions: {
+        orderBy: [{ createdAt: "desc" }],
+        include: {
+          plan: { select: { code: true, name: true, roleScope: true, billingKind: true } },
         },
       },
       assignmentRequests: {
@@ -469,7 +412,6 @@ export async function getAdminUserDetails(userId: string) {
         select: {
           id: true,
           jobStatus: true,
-          paymentState: true,
           agreedPricePaise: true,
           createdAt: true,
           completedAt: true,
@@ -482,7 +424,6 @@ export async function getAdminUserDetails(userId: string) {
         select: {
           id: true,
           jobStatus: true,
-          paymentState: true,
           agreedPricePaise: true,
           createdAt: true,
           completedAt: true,
@@ -558,11 +499,32 @@ export async function updateAdminUserStatus(params: {
   const nextStatus =
     params.input.accountStatus === "SUSPENDED" ? AccountStatus.SUSPENDED : AccountStatus.ACTIVE;
 
+  const nextRestrictedUntil = params.input.clearRestriction
+    ? null
+    : params.input.restrictDays
+      ? new Date(Date.now() + params.input.restrictDays * 24 * 60 * 60 * 1000)
+      : undefined;
+
   const updated = await prisma.$transaction(async (tx) => {
     const saved = await tx.user.update({
       where: { id: existing.id },
-      data: { accountStatus: nextStatus },
-      select: { id: true, email: true, accountStatus: true, platformRole: true },
+      data: {
+        accountStatus: nextStatus,
+        ...(nextRestrictedUntil !== undefined
+          ? {
+              restrictedUntil: nextRestrictedUntil,
+              restrictionReason: nextRestrictedUntil ? params.input.reason : null,
+            }
+          : {}),
+      },
+      select: {
+        id: true,
+        email: true,
+        accountStatus: true,
+        platformRole: true,
+        restrictedUntil: true,
+        restrictionReason: true,
+      },
     });
 
     if (nextStatus === AccountStatus.SUSPENDED) {
@@ -574,10 +536,20 @@ export async function updateAdminUserStatus(params: {
 
     await recordAdminAuditLog(tx, {
       adminUserId: params.adminUserId,
-      action: nextStatus === AccountStatus.SUSPENDED ? "USER_SUSPENDED" : "USER_REACTIVATED",
+      action: params.input.restrictDays
+        ? "USER_TEMPORARILY_RESTRICTED"
+        : params.input.clearRestriction
+          ? "USER_RESTRICTION_CLEARED"
+          : nextStatus === AccountStatus.SUSPENDED
+            ? "USER_SUSPENDED"
+            : "USER_REACTIVATED",
       targetType: "USER",
       targetId: existing.id,
-      summary: `${nextStatus === AccountStatus.SUSPENDED ? "Suspended" : "Reactivated"} user ${existing.email}`,
+      summary: params.input.restrictDays
+        ? `Temporarily restricted ${existing.email} for ${params.input.restrictDays} days`
+        : params.input.clearRestriction
+          ? `Cleared temporary restriction for ${existing.email}`
+          : `${nextStatus === AccountStatus.SUSPENDED ? "Suspended" : "Reactivated"} user ${existing.email}`,
       reason: params.input.reason,
       ipAddress: params.ipAddress,
     });
@@ -586,6 +558,64 @@ export async function updateAdminUserStatus(params: {
   });
 
   return { user: updated };
+}
+
+export async function issueAdminUserWarning(params: {
+  adminUserId: string;
+  targetUserId: string;
+  input: AdminIssueWarningInput;
+  ipAddress?: string | null;
+}) {
+  const prisma = getPrismaClient();
+  const existing = await prisma.user.findUnique({
+    where: { id: params.targetUserId },
+    select: { id: true, email: true },
+  });
+  if (!existing) {
+    throw new AppError(404, "USER_NOT_FOUND", "User not found");
+  }
+
+  const warning = await prisma.$transaction(async (tx) => {
+    const created = await tx.userWarning.create({
+      data: {
+        userId: existing.id,
+        issuedById: params.adminUserId,
+        reason: params.input.reason,
+        severity: params.input.severity,
+        jobId: params.input.jobId ?? null,
+        disputeId: params.input.disputeId ?? null,
+      },
+    });
+
+    await recordAdminAuditLog(tx, {
+      adminUserId: params.adminUserId,
+      action: "USER_WARNING_ISSUED",
+      targetType: "USER",
+      targetId: existing.id,
+      summary: `Issued ${params.input.severity} to ${existing.email}`,
+      reason: params.input.reason,
+      metadata: {
+        warningId: created.id,
+        jobId: params.input.jobId,
+        disputeId: params.input.disputeId,
+      },
+      ipAddress: params.ipAddress,
+    });
+
+    return created;
+  });
+
+  await createAndDispatchNotification({
+    userId: existing.id,
+    type: NotificationType.WARNING_ISSUED,
+    title: "Account warning issued",
+    body: params.input.reason,
+    actionUrl: "/settings/account",
+    entityType: "USER_WARNING",
+    entityId: warning.id,
+  }).catch(() => undefined);
+
+  return { warning };
 }
 
 export async function listAdminJobs(query: AdminJobsQuery) {
@@ -646,9 +676,11 @@ export async function listAdminJobs(query: AdminJobsQuery) {
       select: {
         id: true,
         jobStatus: true,
-        paymentState: true,
         agreedPricePaise: true,
         agreedDeadline: true,
+        handoverMethod: true,
+        handoverLocation: true,
+        handoverScheduledAt: true,
         createdAt: true,
         lastActivityAt: true,
         assignmentRequest: { select: { id: true, title: true, category: true, status: true } },
@@ -667,12 +699,7 @@ export async function listAdminJobs(query: AdminJobsQuery) {
             profile: { select: { fullName: true, username: true } },
           },
         },
-        paymentOrders: {
-          orderBy: [{ createdAt: "desc" }],
-          take: 1,
-          select: { orderId: true, paymentMode: true, status: true, splitStatus: true },
-        },
-        _count: { select: { submissions: true, disputes: true } },
+        _count: { select: { submissions: true, disputes: true, handoverConfirmations: true } },
       },
     }),
   ]);
@@ -776,7 +803,7 @@ export async function getAdminAssignmentDetails(requestId: string) {
         },
       },
       agreement: {
-        select: { id: true, jobStatus: true, paymentState: true },
+        select: { id: true, jobStatus: true },
       },
     },
   });
@@ -826,20 +853,27 @@ export async function getAdminJobDetails(jobId: string) {
         orderBy: [{ versionNumber: "desc" }],
         include: { attachments: true },
       },
-      activities: { orderBy: [{ createdAt: "desc" }], take: 50 },
-      disputes: { orderBy: [{ createdAt: "desc" }] },
-      paymentOrders: {
+      amendments: {
         orderBy: [{ createdAt: "desc" }],
-        include: { splitSettlement: true, refunds: true },
       },
-      paymentEvents: { orderBy: [{ createdAt: "desc" }], take: 50 },
+      handoverConfirmations: {
+        orderBy: [{ createdAt: "asc" }],
+        include: {
+          user: { select: { id: true, email: true, profile: { select: { fullName: true } } } },
+        },
+      },
+      activities: { orderBy: [{ createdAt: "desc" }], take: 50 },
+      disputes: {
+        orderBy: [{ createdAt: "desc" }],
+        include: { evidenceAttachments: true },
+      },
       conversation: {
         select: {
           id: true,
           lastMessageAt: true,
           messages: {
             orderBy: [{ createdAt: "desc" }],
-            take: 30,
+            take: 40,
             select: {
               id: true,
               senderId: true,
@@ -944,163 +978,6 @@ export async function moderateAdminAssignmentRequest(params: {
   return { request: updated };
 }
 
-export async function listAdminPayments(query: AdminPaymentsQuery) {
-  const prisma = getPrismaClient();
-  const skip = (query.page - 1) * query.limit;
-
-  const where: Prisma.JobPaymentOrderWhereInput = {
-    ...(query.status ? { status: query.status } : {}),
-    ...(query.paymentMode ? { paymentMode: query.paymentMode } : {}),
-    ...(query.provider ? { provider: { equals: query.provider, mode: "insensitive" } } : {}),
-    ...(query.failedOnly ? { status: PaymentStatus.FAILED } : {}),
-    ...(query.disputedOnly
-      ? {
-          job: {
-            disputes: {
-              some: { status: { in: [DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW] } },
-            },
-          },
-        }
-      : {}),
-    ...(query.search
-      ? {
-          OR: [
-            { orderId: { contains: query.search, mode: "insensitive" } },
-            { cfOrderId: { contains: query.search, mode: "insensitive" } },
-            { cfPaymentId: { contains: query.search, mode: "insensitive" } },
-            { payer: { email: { contains: query.search, mode: "insensitive" } } },
-            { payee: { email: { contains: query.search, mode: "insensitive" } } },
-            { splitSettlement: { vendorId: { contains: query.search, mode: "insensitive" } } },
-            { splitSettlement: { utr: { contains: query.search, mode: "insensitive" } } },
-          ],
-        }
-      : {}),
-  };
-
-  const [total, orders] = await Promise.all([
-    prisma.jobPaymentOrder.count({ where }),
-    prisma.jobPaymentOrder.findMany({
-      where,
-      skip,
-      take: query.limit,
-      orderBy: [{ createdAt: "desc" }],
-      include: {
-        splitSettlement: true,
-        refunds: { orderBy: [{ createdAt: "desc" }] },
-        payer: {
-          select: {
-            id: true,
-            email: true,
-            profile: { select: { fullName: true, username: true } },
-          },
-        },
-        payee: {
-          select: {
-            id: true,
-            email: true,
-            profile: { select: { fullName: true, username: true } },
-          },
-        },
-        job: {
-          select: {
-            id: true,
-            jobStatus: true,
-            paymentState: true,
-            assignmentRequest: { select: { title: true } },
-            disputes: {
-              where: { status: { in: [DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW] } },
-              select: { id: true, status: true },
-            },
-          },
-        },
-      },
-    }),
-  ]);
-
-  return {
-    orders,
-    pagination: {
-      page: query.page,
-      limit: query.limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / query.limit)),
-    },
-  };
-}
-
-export async function listAdminWebhookEvents(query: AdminWebhooksQuery) {
-  const prisma = getPrismaClient();
-  const skip = (query.page - 1) * query.limit;
-
-  const where: Prisma.CashfreeWebhookEventWhereInput = {
-    ...(query.eventType ? { eventType: query.eventType } : {}),
-    ...(query.duplicateOnly ? { isDuplicateAttempt: true } : {}),
-    ...(query.failedOnly ? { processingError: { not: null } } : {}),
-  };
-
-  const [total, webhooks] = await Promise.all([
-    prisma.cashfreeWebhookEvent.count({ where }),
-    prisma.cashfreeWebhookEvent.findMany({
-      where,
-      skip,
-      take: query.limit,
-      orderBy: [{ createdAt: "desc" }],
-    }),
-  ]);
-
-  return {
-    webhooks,
-    pagination: {
-      page: query.page,
-      limit: query.limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / query.limit)),
-    },
-  };
-}
-
-export async function listAdminPaymentEvents(query: AdminPaymentEventsQuery) {
-  const prisma = getPrismaClient();
-  const skip = (query.page - 1) * query.limit;
-
-  const where: Prisma.PaymentEventWhereInput = {
-    ...(query.paymentMode ? { paymentMode: query.paymentMode } : {}),
-    ...(query.eventType ? { eventType: query.eventType } : {}),
-    ...(query.jobId ? { jobId: query.jobId } : {}),
-  };
-
-  const [total, events] = await Promise.all([
-    prisma.paymentEvent.count({ where }),
-    prisma.paymentEvent.findMany({
-      where,
-      skip,
-      take: query.limit,
-      orderBy: [{ createdAt: "desc" }],
-      include: {
-        actor: {
-          select: {
-            id: true,
-            email: true,
-            profile: { select: { fullName: true, username: true } },
-          },
-        },
-        paymentOrder: { select: { orderId: true } },
-        job: { select: { assignmentRequest: { select: { title: true } } } },
-      },
-    }),
-  ]);
-
-  return {
-    events,
-    pagination: {
-      page: query.page,
-      limit: query.limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / query.limit)),
-    },
-  };
-}
-
 export async function listAdminDisputes(query: AdminDisputesQuery) {
   const prisma = getPrismaClient();
   const skip = (query.page - 1) * query.limit;
@@ -1135,19 +1012,36 @@ export async function listAdminDisputes(query: AdminDisputesQuery) {
           select: {
             id: true,
             jobStatus: true,
-            paymentState: true,
+            preDisputeJobStatus: true,
             agreedPricePaise: true,
+            agreedDeadline: true,
+            handoverMethod: true,
+            handoverLocation: true,
+            handoverScheduledAt: true,
             assignmentRequest: { select: { title: true } },
+            handoverConfirmations: {
+              select: {
+                id: true,
+                userId: true,
+                role: true,
+                paymentMethod: true,
+                agreedAmountPaise: true,
+                handoverConfirmedAt: true,
+                paymentConfirmedAt: true,
+                note: true,
+              },
+            },
           },
         },
-        paymentOrder: {
+        evidenceAttachments: {
+          orderBy: { createdAt: "asc" },
           select: {
-            orderId: true,
-            paymentMode: true,
-            provider: true,
-            status: true,
-            splitStatus: true,
-            grossAmountPaise: true,
+            id: true,
+            uploadedById: true,
+            originalFilename: true,
+            mimeType: true,
+            sizeBytes: true,
+            createdAt: true,
           },
         },
         raisedBy: {
@@ -1176,13 +1070,80 @@ export async function listAdminDisputes(query: AdminDisputesQuery) {
   ]);
 
   return {
-    disputes,
+    disputes: disputes.map((d) => ({
+      ...d,
+      evidenceAttachments: d.evidenceAttachments.map((att) => ({
+        ...att,
+        downloadUrl: `/api/disputes/${d.id}/evidence/${att.id}`,
+      })),
+    })),
     pagination: {
       page: query.page,
       limit: query.limit,
       total,
       totalPages: Math.max(1, Math.ceil(total / query.limit)),
     },
+  };
+}
+
+export async function getAdminDisputeDetails(disputeId: string) {
+  const prisma = getPrismaClient();
+  const dispute = await prisma.dispute.findUnique({
+    where: { id: disputeId },
+    include: {
+      job: {
+        include: {
+          assignmentRequest: {
+            select: { id: true, title: true, description: true, additionalInstructions: true },
+          },
+          amendments: { orderBy: { createdAt: "desc" } },
+          handoverConfirmations: { orderBy: { createdAt: "asc" } },
+          activities: { orderBy: { createdAt: "desc" }, take: 30 },
+          conversation: {
+            select: {
+              id: true,
+              messages: {
+                orderBy: { createdAt: "desc" },
+                take: 40,
+                select: {
+                  id: true,
+                  senderId: true,
+                  type: true,
+                  body: true,
+                  createdAt: true,
+                  sender: { select: { profile: { select: { fullName: true, username: true } } } },
+                },
+              },
+            },
+          },
+        },
+      },
+      evidenceAttachments: { orderBy: { createdAt: "asc" } },
+      raisedBy: {
+        select: { id: true, email: true, profile: { select: { fullName: true, username: true } } },
+      },
+      againstUser: {
+        select: { id: true, email: true, profile: { select: { fullName: true, username: true } } },
+      },
+      warnings: true,
+      noShowRecords: true,
+    },
+  });
+
+  if (!dispute) {
+    throw new AppError(404, "DISPUTE_NOT_FOUND", "Dispute not found");
+  }
+
+  return {
+    dispute: {
+      ...dispute,
+      evidenceAttachments: dispute.evidenceAttachments.map((att) => ({
+        ...att,
+        downloadUrl: `/api/disputes/${dispute.id}/evidence/${att.id}`,
+      })),
+    },
+    offlinePaymentNotice:
+      "Offline UPI/cash payments are self-reported by participants and cannot be independently verified by CampusOS administrators.",
   };
 }
 
@@ -1202,12 +1163,10 @@ export async function resolveAdminDispute(params: {
           collegeId: true,
           requesterId: true,
           providerId: true,
-          paymentState: true,
+          jobStatus: true,
+          preDisputeJobStatus: true,
           assignmentRequest: { select: { title: true } },
         },
-      },
-      paymentOrder: {
-        select: { id: true, paymentMode: true, provider: true, grossAmountPaise: true },
       },
     },
   });
@@ -1218,19 +1177,33 @@ export async function resolveAdminDispute(params: {
 
   const nextStatus = params.input.status as DisputeStatus;
   const isTerminal =
-    nextStatus === DisputeStatus.RESOLVED_REFUND ||
-    nextStatus === DisputeStatus.RESOLVED_RELEASE ||
-    nextStatus === DisputeStatus.REJECTED;
+    nextStatus === DisputeStatus.RESOLVED || nextStatus === DisputeStatus.DISMISSED;
 
   const decision = params.input.decision
     ? params.input.decision
-    : nextStatus === DisputeStatus.RESOLVED_REFUND
-      ? DisputeResolutionDecision.REFUND_CLIENT
-      : nextStatus === DisputeStatus.RESOLVED_RELEASE
-        ? DisputeResolutionDecision.RELEASE_TO_MAKER
-        : nextStatus === DisputeStatus.REJECTED
-          ? DisputeResolutionDecision.REJECT_DISPUTE
-          : DisputeResolutionDecision.NO_ACTION;
+    : nextStatus === DisputeStatus.DISMISSED
+      ? DisputeResolutionDecision.DISMISSED
+      : DisputeResolutionDecision.NO_FAULT;
+
+  const participantSet = new Set([existing.job.requesterId, existing.job.providerId]);
+  if (
+    params.input.issueWarningForUserId &&
+    !participantSet.has(params.input.issueWarningForUserId)
+  ) {
+    throw new AppError(400, "INVALID_USER", "Warning target must be a participant on this job");
+  }
+  if (
+    params.input.recordNoShowForUserId &&
+    !participantSet.has(params.input.recordNoShowForUserId)
+  ) {
+    throw new AppError(400, "INVALID_USER", "No-show target must be a participant on this job");
+  }
+  if (params.input.restrictUserId && !participantSet.has(params.input.restrictUserId)) {
+    throw new AppError(400, "INVALID_USER", "Restriction target must be a participant on this job");
+  }
+  if (params.input.suspendUserId && !participantSet.has(params.input.suspendUserId)) {
+    throw new AppError(400, "INVALID_USER", "Suspension target must be a participant on this job");
+  }
 
   const now = new Date();
   const updated = await prisma.$transaction(async (tx) => {
@@ -1245,35 +1218,110 @@ export async function resolveAdminDispute(params: {
       },
     });
 
-    const { previousState, nextState } = await syncJobPaymentState(tx, existing.jobId);
+    if (isTerminal) {
+      let nextJobStatus: JobStatus | undefined;
+      if (params.input.targetJobStatus === "RESTORE_PRE_DISPUTE") {
+        nextJobStatus =
+          existing.job.preDisputeJobStatus &&
+          existing.job.preDisputeJobStatus !== JobStatus.DISPUTED
+            ? existing.job.preDisputeJobStatus
+            : JobStatus.IN_PROGRESS;
+      } else if (params.input.targetJobStatus) {
+        nextJobStatus = params.input.targetJobStatus;
+      } else if (decision === DisputeResolutionDecision.JOB_CANCELLED) {
+        nextJobStatus = JobStatus.CANCELLED;
+      } else if (existing.job.jobStatus === JobStatus.DISPUTED) {
+        nextJobStatus =
+          existing.job.preDisputeJobStatus &&
+          existing.job.preDisputeJobStatus !== JobStatus.DISPUTED
+            ? existing.job.preDisputeJobStatus
+            : JobStatus.IN_PROGRESS;
+      }
+
+      if (nextJobStatus) {
+        await tx.jobAgreement.update({
+          where: { id: existing.jobId },
+          data: {
+            jobStatus: nextJobStatus,
+            ...(nextJobStatus === JobStatus.CANCELLED ? { cancelledAt: now } : {}),
+            ...(nextJobStatus === JobStatus.COMPLETED
+              ? { completedAt: now, approvedById: existing.job.requesterId }
+              : {}),
+            lastActivityAt: now,
+          },
+        });
+      }
+    }
+
+    if (params.input.issueWarningForUserId) {
+      await tx.userWarning.create({
+        data: {
+          userId: params.input.issueWarningForUserId,
+          issuedById: params.adminUserId,
+          jobId: existing.jobId,
+          disputeId: existing.id,
+          reason: params.input.warningReason ?? params.input.resolutionNote,
+          severity: "WARNING",
+        },
+      });
+    }
+
+    if (params.input.recordNoShowForUserId) {
+      await tx.userNoShowRecord.create({
+        data: {
+          userId: params.input.recordNoShowForUserId,
+          jobId: existing.jobId,
+          disputeId: existing.id,
+          recordedById: params.adminUserId,
+          role:
+            params.input.recordNoShowForUserId === existing.job.requesterId
+              ? HandoverParticipantRole.REQUESTER
+              : HandoverParticipantRole.PROVIDER,
+          notes: params.input.noShowNotes ?? params.input.resolutionNote,
+        },
+      });
+    }
+
+    if (params.input.restrictUserId && params.input.restrictDays) {
+      const restrictedUntil = new Date(
+        now.getTime() + params.input.restrictDays * 24 * 60 * 60 * 1000,
+      );
+      await tx.user.update({
+        where: { id: params.input.restrictUserId },
+        data: {
+          restrictedUntil,
+          restrictionReason: params.input.restrictionReason ?? params.input.resolutionNote,
+        },
+      });
+    }
+
+    if (params.input.suspendUserId) {
+      await tx.user.update({
+        where: { id: params.input.suspendUserId },
+        data: { accountStatus: AccountStatus.SUSPENDED },
+      });
+      await tx.session.updateMany({
+        where: { userId: params.input.suspendUserId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+    }
 
     await tx.jobActivity.create({
       data: {
         jobId: existing.jobId,
         actorId: params.adminUserId,
         type: JobActivityType.DISPUTE_RESOLVED,
-        message: `Admin marked dispute ${nextStatus}: ${params.input.resolutionNote}`,
+        message: `Admin marked dispute ${nextStatus} (${decision}): ${params.input.resolutionNote}`,
         metadata: {
           disputeId: existing.id,
           status: nextStatus,
           decision,
+          warningUserId: params.input.issueWarningForUserId ?? null,
+          noShowUserId: params.input.recordNoShowForUserId ?? null,
+          restrictedUserId: params.input.restrictUserId ?? null,
+          suspendedUserId: params.input.suspendUserId ?? null,
         },
       },
-    });
-
-    await recordPaymentEvent(tx, {
-      jobId: existing.jobId,
-      paymentOrderId: existing.paymentOrderId,
-      disputeId: existing.id,
-      paymentMode: existing.paymentOrder?.paymentMode ?? getConfiguredPaymentModeDb(),
-      provider: existing.paymentOrder?.provider,
-      eventType: `DISPUTE_${nextStatus}`,
-      source: PaymentEventSource.ADMIN,
-      previousState,
-      nextState,
-      amountPaise: existing.paymentOrder?.grossAmountPaise ?? null,
-      actorId: params.adminUserId,
-      message: `Admin dispute update (${nextStatus} / ${decision}): ${params.input.resolutionNote}`,
     });
 
     await recordAdminAuditLog(tx, {
@@ -1281,9 +1329,16 @@ export async function resolveAdminDispute(params: {
       action: `DISPUTE_${nextStatus}`,
       targetType: "DISPUTE",
       targetId: existing.id,
-      summary: `Updated dispute on "${existing.job.assignmentRequest.title}" to ${nextStatus}`,
+      summary: `Updated dispute on "${existing.job.assignmentRequest.title}" to ${nextStatus} (${decision})`,
       reason: params.input.resolutionNote,
-      metadata: { decision, jobId: existing.jobId },
+      metadata: {
+        decision,
+        jobId: existing.jobId,
+        warningUserId: params.input.issueWarningForUserId ?? null,
+        noShowUserId: params.input.recordNoShowForUserId ?? null,
+        restrictedUserId: params.input.restrictUserId ?? null,
+        suspendedUserId: params.input.suspendUserId ?? null,
+      },
       ipAddress: params.ipAddress,
     });
 
@@ -1296,7 +1351,7 @@ export async function resolveAdminDispute(params: {
       collegeId: existing.job.collegeId,
       requesterId: existing.job.requesterId,
       providerId: existing.job.providerId,
-      body: `Administrator updated the job dispute to ${nextStatus}: ${params.input.resolutionNote}`,
+      body: `Administrator updated the job dispute to ${nextStatus} (${decision}): ${params.input.resolutionNote}`,
       metadata: { event: JobActivityType.DISPUTE_RESOLVED, disputeId: existing.id },
     }),
     createAndDispatchNotification({
@@ -1317,6 +1372,19 @@ export async function resolveAdminDispute(params: {
       entityType: "DISPUTE",
       entityId: existing.id,
     }),
+    ...(params.input.issueWarningForUserId
+      ? [
+          createAndDispatchNotification({
+            userId: params.input.issueWarningForUserId,
+            type: NotificationType.WARNING_ISSUED,
+            title: "Account warning issued",
+            body: params.input.warningReason ?? params.input.resolutionNote,
+            actionUrl: "/settings/account",
+            entityType: "DISPUTE",
+            entityId: existing.id,
+          }),
+        ]
+      : []),
   ]);
 
   return { dispute: updated };
@@ -1508,126 +1576,7 @@ export async function generateAdminCsvExport(query: AdminCsvExportQuery): Promis
   csv: string;
 }> {
   const prisma = getPrismaClient();
-  const modeFilter = query.paymentMode ? { paymentMode: query.paymentMode } : {};
   const stamp = new Date().toISOString().slice(0, 10);
-
-  if (query.type === "payments") {
-    const rows = await prisma.jobPaymentOrder.findMany({
-      where: modeFilter,
-      orderBy: [{ createdAt: "desc" }],
-      take: 2000,
-      include: {
-        payer: { select: { email: true } },
-        payee: { select: { email: true } },
-        splitSettlement: { select: { vendorId: true, settlementStatus: true, utr: true } },
-      },
-    });
-    return {
-      filename: `campusos-payments-${stamp}.csv`,
-      csv: rowsToCsv(
-        [
-          "orderId",
-          "paymentMode",
-          "provider",
-          "status",
-          "splitStatus",
-          "grossAmountPaise",
-          "platformFeePaise",
-          "makerSharePaise",
-          "refundedAmountPaise",
-          "payerEmail",
-          "payeeEmail",
-          "vendorId",
-          "utr",
-          "createdAt",
-        ],
-        rows.map((r) => [
-          r.orderId,
-          r.paymentMode,
-          r.provider,
-          r.status,
-          r.splitStatus,
-          r.grossAmountPaise,
-          r.platformFeePaise,
-          r.makerSharePaise,
-          r.refundedAmountPaise,
-          r.payer.email,
-          r.payee.email,
-          r.splitSettlement?.vendorId ?? "",
-          r.splitSettlement?.utr ?? "",
-          r.createdAt.toISOString(),
-        ]),
-      ),
-    };
-  }
-
-  if (query.type === "refunds") {
-    const rows = await prisma.jobRefund.findMany({
-      where: query.paymentMode ? { paymentOrder: { paymentMode: query.paymentMode } } : {},
-      orderBy: [{ createdAt: "desc" }],
-      take: 2000,
-      include: { paymentOrder: { select: { orderId: true, paymentMode: true, provider: true } } },
-    });
-    return {
-      filename: `campusos-refunds-${stamp}.csv`,
-      csv: rowsToCsv(
-        [
-          "refundId",
-          "orderId",
-          "paymentMode",
-          "amountPaise",
-          "status",
-          "refundArn",
-          "reason",
-          "createdAt",
-        ],
-        rows.map((r) => [
-          r.refundId,
-          r.paymentOrder.orderId,
-          r.paymentOrder.paymentMode,
-          r.amountPaise,
-          r.status,
-          r.refundArn ?? "",
-          r.reason,
-          r.createdAt.toISOString(),
-        ]),
-      ),
-    };
-  }
-
-  if (query.type === "settlements") {
-    const rows = await prisma.jobSplitSettlement.findMany({
-      where: query.paymentMode ? { paymentOrder: { paymentMode: query.paymentMode } } : {},
-      orderBy: [{ createdAt: "desc" }],
-      take: 2000,
-      include: { paymentOrder: { select: { orderId: true, paymentMode: true } } },
-    });
-    return {
-      filename: `campusos-settlements-${stamp}.csv`,
-      csv: rowsToCsv(
-        [
-          "orderId",
-          "paymentMode",
-          "vendorId",
-          "settlementStatus",
-          "splitAmountPaise",
-          "settledAmountPaise",
-          "utr",
-          "settledAt",
-        ],
-        rows.map((r) => [
-          r.paymentOrder.orderId,
-          r.paymentOrder.paymentMode,
-          r.vendorId,
-          r.settlementStatus,
-          r.splitAmountPaise,
-          r.settledAmountPaise ?? "",
-          r.utr ?? "",
-          r.settledAt?.toISOString() ?? "",
-        ]),
-      ),
-    };
-  }
 
   if (query.type === "users") {
     const rows = await prisma.user.findMany({
@@ -1645,6 +1594,7 @@ export async function generateAdminCsvExport(query: AdminCsvExportQuery): Promis
           "username",
           "accountStatus",
           "platformRole",
+          "restrictedUntil",
           "emailVerifiedAt",
           "createdAt",
         ],
@@ -1655,6 +1605,7 @@ export async function generateAdminCsvExport(query: AdminCsvExportQuery): Promis
           u.profile?.username ?? "",
           u.accountStatus,
           u.platformRole,
+          u.restrictedUntil?.toISOString() ?? "",
           u.emailVerifiedAt?.toISOString() ?? "",
           u.createdAt.toISOString(),
         ]),
@@ -1679,7 +1630,8 @@ export async function generateAdminCsvExport(query: AdminCsvExportQuery): Promis
           "jobId",
           "title",
           "jobStatus",
-          "paymentState",
+          "handoverMethod",
+          "handoverLocation",
           "agreedPricePaise",
           "agreedDeadline",
           "requesterEmail",
@@ -1690,7 +1642,8 @@ export async function generateAdminCsvExport(query: AdminCsvExportQuery): Promis
           j.id,
           j.assignmentRequest.title,
           j.jobStatus,
-          j.paymentState,
+          j.handoverMethod ?? "",
+          j.handoverLocation ?? "",
           j.agreedPricePaise,
           j.agreedDeadline.toISOString(),
           j.requester.email,
@@ -1716,24 +1669,91 @@ export async function generateAdminCsvExport(query: AdminCsvExportQuery): Promis
         [
           "disputeId",
           "jobId",
+          "reasonCategory",
           "status",
           "decision",
           "raisedBy",
           "againstUser",
           "reason",
+          "respondentResponse",
           "resolutionNote",
           "createdAt",
         ],
         rows.map((d) => [
           d.id,
           d.jobId,
+          d.reasonCategory,
           d.status,
           d.decision ?? "",
           d.raisedBy.email,
           d.againstUser.email,
           d.reason,
+          d.respondentResponse ?? "",
           d.resolutionNote ?? "",
           d.createdAt.toISOString(),
+        ]),
+      ),
+    };
+  }
+
+  if (query.type === "warnings") {
+    const rows = await prisma.userWarning.findMany({
+      orderBy: [{ createdAt: "desc" }],
+      take: 2000,
+      include: {
+        user: { select: { email: true } },
+        issuedBy: { select: { email: true } },
+      },
+    });
+    return {
+      filename: `campusos-warnings-${stamp}.csv`,
+      csv: rowsToCsv(
+        [
+          "warningId",
+          "userEmail",
+          "issuedByEmail",
+          "severity",
+          "jobId",
+          "disputeId",
+          "reason",
+          "createdAt",
+        ],
+        rows.map((w) => [
+          w.id,
+          w.user.email,
+          w.issuedBy.email,
+          w.severity,
+          w.jobId ?? "",
+          w.disputeId ?? "",
+          w.reason,
+          w.createdAt.toISOString(),
+        ]),
+      ),
+    };
+  }
+
+  if (query.type === "no-shows") {
+    const rows = await prisma.userNoShowRecord.findMany({
+      orderBy: [{ createdAt: "desc" }],
+      take: 2000,
+      include: {
+        user: { select: { email: true } },
+        recordedBy: { select: { email: true } },
+      },
+    });
+    return {
+      filename: `campusos-no-shows-${stamp}.csv`,
+      csv: rowsToCsv(
+        ["recordId", "userEmail", "role", "jobId", "disputeId", "recordedBy", "notes", "createdAt"],
+        rows.map((n) => [
+          n.id,
+          n.user.email,
+          n.role,
+          n.jobId,
+          n.disputeId ?? "",
+          n.recordedBy.email,
+          n.notes,
+          n.createdAt.toISOString(),
         ]),
       ),
     };

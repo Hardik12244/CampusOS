@@ -45,6 +45,20 @@ export interface MembershipItem {
   college: CollegeSummary;
 }
 
+export type DirectPaymentMethod = "UPI" | "CASH";
+export type UpiVisibility = "PUBLIC" | "JOB_PARTICIPANTS_ONLY";
+export type AmendmentStatus = "PENDING" | "APPROVED" | "REJECTED";
+export type HandoverParticipantRole = "REQUESTER" | "PROVIDER";
+export type DisputeReasonCategory =
+  | "WORK_INCOMPLETE"
+  | "REQUIREMENTS_MISMATCH"
+  | "MAKER_NO_SHOW"
+  | "CLIENT_NO_SHOW"
+  | "NON_PAYMENT_AFTER_HANDOVER"
+  | "NON_HANDOVER"
+  | "PAYMENT_DISAGREEMENT"
+  | "OTHER";
+
 export interface UserProfile {
   id: string;
   fullName: string;
@@ -56,6 +70,9 @@ export interface UserProfile {
   graduationYear: number | null;
   skills: string[];
   interests: string[];
+  upiId?: string | null;
+  upiQrUrl?: string | null;
+  upiVisibility?: UpiVisibility;
   profileCompletedAt: string | null;
 }
 
@@ -65,6 +82,8 @@ export interface AuthUser {
   emailVerifiedAt: string | null;
   accountStatus: AccountStatus;
   platformRole: PlatformRole;
+  restrictedUntil?: string | null;
+  restrictionReason?: string | null;
   hasPassword?: boolean;
   googleLinked?: boolean;
   createdAt: string;
@@ -105,6 +124,15 @@ export interface PublicStudentProfile extends UserProfile {
     source?: CollegeMembershipSource;
     verificationStatus: CollegeVerificationStatus;
   }>;
+  trustStats?: {
+    completedJobsCount: number;
+    cancelledJobsCount: number;
+    noShowCount: number;
+  };
+  blockStatus?: {
+    isBlockedByViewer: boolean;
+    hasBlockedViewer: boolean;
+  };
   ratingSummary: {
     averageRating: number | null;
     reviewCount: number;
@@ -419,7 +447,15 @@ export interface MyAssignmentsListResponse {
 }
 
 export type JobStatus =
-  "AWARDED" | "IN_PROGRESS" | "SUBMITTED" | "REVISION_REQUESTED" | "COMPLETED" | "CANCELLED";
+  | "AWARDED"
+  | "IN_PROGRESS"
+  | "SUBMITTED"
+  | "REVISION_REQUESTED"
+  | "HANDOVER_SCHEDULED"
+  | "AWAITING_MUTUAL_CONFIRMATION"
+  | "COMPLETED"
+  | "DISPUTED"
+  | "CANCELLED";
 
 export type CancellationRequestStatus = "PENDING" | "ACCEPTED" | "REJECTED";
 
@@ -430,31 +466,48 @@ export type JobActivityType =
   | "REVISION_REQUESTED"
   | "REVISED_DELIVERABLE_SUBMITTED"
   | "DELIVERY_APPROVED"
+  | "AMENDMENT_PROPOSED"
+  | "AMENDMENT_APPROVED"
+  | "AMENDMENT_REJECTED"
+  | "READY_FOR_HANDOVER"
+  | "HANDOVER_SCHEDULED"
+  | "HANDOVER_CONFIRMATION_SUBMITTED"
   | "CANCELLATION_INITIATED"
   | "CANCELLATION_ACCEPTED"
   | "CANCELLATION_REJECTED"
   | "REVIEW_SUBMITTED"
   | "DISPUTE_OPENED"
-  | "DISPUTE_RESOLVED"
-  | "PAYMENT_UPDATED";
+  | "DISPUTE_RESPONSE_ADDED"
+  | "DISPUTE_RESOLVED";
 
-export type JobPaymentState =
-  | "NOT_REQUIRED"
-  | "AWAITING_PAYMENT"
-  | "PAYMENT_PENDING"
-  | "PAID"
-  | "WORK_IN_PROGRESS"
-  | "SUBMITTED"
-  | "REVISION_REQUESTED"
-  | "APPROVED"
-  | "SETTLEMENT_PENDING"
-  | "SETTLEMENT_INITIATED"
-  | "SETTLED"
-  | "REFUND_PENDING"
-  | "REFUNDED"
-  | "DISPUTED"
-  | "PAYMENT_FAILED"
-  | "SETTLEMENT_FAILED";
+export interface JobAgreementAmendmentItem {
+  id: string;
+  jobId: string;
+  proposedById: string;
+  proposedPricePaise: number | null;
+  proposedDeadline: string | null;
+  proposedConditions: string | null;
+  reason: string;
+  status: AmendmentStatus;
+  respondedById: string | null;
+  responseNote: string | null;
+  respondedAt: string | null;
+  createdAt: string;
+  proposedBy: AssignmentStudentSummary;
+  respondedBy: AssignmentStudentSummary | null;
+}
+
+export interface JobHandoverConfirmationItem {
+  id: string;
+  userId: string;
+  role: HandoverParticipantRole;
+  paymentMethod: DirectPaymentMethod;
+  agreedAmountPaise: number;
+  handoverConfirmedAt: string;
+  paymentConfirmedAt: string;
+  note: string | null;
+  createdAt: string;
+}
 
 export interface JobPendingCancellationSummary {
   id: string;
@@ -473,8 +526,22 @@ export interface JobItem {
   collegeId: string;
   agreedPricePaise: number;
   agreedDeadline: string;
+  requirementsSnapshot?: string | null;
+  additionalConditions?: string | null;
   jobStatus: JobStatus;
-  paymentState?: JobPaymentState;
+  preDisputeJobStatus?: JobStatus | null;
+  handoverMethod?: DirectPaymentMethod | null;
+  handoverLocation?: string | null;
+  handoverScheduledAt?: string | null;
+  handoverNotes?: string | null;
+  readyForHandoverAt?: string | null;
+  handoverConfirmations?: JobHandoverConfirmationItem[];
+  amendments?: JobAgreementAmendmentItem[];
+  providerUpi?: {
+    upiId: string | null;
+    upiQrUrl: string | null;
+    upiVisibility: UpiVisibility;
+  };
   startedAt: string | null;
   submittedAt: string | null;
   completedAt: string | null;
@@ -595,17 +662,21 @@ export type NotificationType =
   | "JOB_STARTED"
   | "DELIVERABLE_SUBMITTED"
   | "REVISION_REQUESTED"
+  | "READY_FOR_HANDOVER"
+  | "HANDOVER_SCHEDULED"
+  | "HANDOVER_CONFIRMATION_SUBMITTED"
+  | "AMENDMENT_PROPOSED"
+  | "AMENDMENT_RESPONDED"
   | "JOB_COMPLETED"
   | "JOB_CANCELLED"
   | "CANCELLATION_REQUESTED"
   | "CANCELLATION_REJECTED"
   | "REVIEW_RECEIVED"
   | "SYSTEM_ANNOUNCEMENT"
-  | "PAYMENT_CONFIRMED"
-  | "SETTLEMENT_UPDATED"
-  | "REFUND_UPDATED"
   | "DISPUTE_OPENED"
+  | "DISPUTE_RESPONSE_ADDED"
   | "DISPUTE_RESOLVED"
+  | "WARNING_ISSUED"
   | "DEADLINE_REMINDER";
 
 export interface ConversationParticipantSummary {
@@ -710,231 +781,129 @@ export function getMessageAttachmentUrl(attachmentId: string): string {
   return `${publicEnv.NEXT_PUBLIC_API_URL}/api/messages/attachments/${attachmentId}`;
 }
 
-export type PaymentStatus =
-  | "CREATED"
-  | "PENDING"
-  | "PAID"
-  | "FAILED"
-  | "CANCELLED"
-  | "EXPIRED"
-  | "PARTIALLY_REFUNDED"
-  | "REFUNDED";
-
-export type VendorAccountType = "UPI" | "BANK";
-export type VendorStatus = "PENDING" | "ACTIVE" | "ACTION_REQUIRED" | "BLOCKED";
-export type SplitOrderStatus =
-  | "NOT_REQUESTED"
-  | "PENDING_SPLIT"
-  | "SPLIT_CREATED"
-  | "SETTLEMENT_INITIATED"
-  | "SETTLED"
-  | "FAILED"
-  | "REVERSED";
-export type RefundStatus = "PENDING" | "SUCCESS" | "FAILED" | "CANCELLED";
-
-export type PaymentMode = "MOCK" | "CASHFREE_SANDBOX";
-
-export interface CashfreeSandboxInfo {
-  environment: "sandbox" | "mock";
-  paymentMode: PaymentMode;
-  provider: string;
-  isDemoMode: boolean;
-  sandboxOnly: true;
-  liveEnabled: false;
-  baseUrl: string;
-  apiVersion: string;
-  platformFeeBps: number;
-  configured: boolean;
-  limitations: string[];
-}
-
-export interface MakerPayoutAccountItem {
-  id: string;
-  userId: string;
-  paymentMode: PaymentMode;
-  provider: string;
-  cashfreeVendorId: string;
-  accountType: VendorAccountType;
-  displayName: string;
-  email: string;
-  phone: string;
-  upiVpa: string | null;
-  bankAccountLast4: string | null;
-  bankIfsc: string | null;
-  accountHolderName: string;
-  scheduleOption: number;
-  status: VendorStatus;
-  isSandboxVendor: boolean;
-  failureReason?: string | null;
-  verificationNotes?: string | null;
-  lastSyncedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export type DisputeStatus =
-  "OPEN" | "UNDER_REVIEW" | "RESOLVED_REFUND" | "RESOLVED_RELEASE" | "REJECTED";
+export type DisputeStatus = "OPEN" | "UNDER_REVIEW" | "RESOLVED" | "DISMISSED";
 
 export type DisputeResolutionDecision =
-  "NO_ACTION" | "REFUND_CLIENT" | "RELEASE_TO_MAKER" | "PARTIAL_SPLIT" | "REJECT_DISPUTE";
+  | "NO_FAULT"
+  | "MAKER_AT_FAULT"
+  | "CLIENT_AT_FAULT"
+  | "MUTUAL_SETTLEMENT"
+  | "JOB_CANCELLED"
+  | "DISMISSED";
 
-export interface PaymentEventItem {
+export interface DisputeEvidenceAttachmentItem {
   id: string;
-  jobId: string;
-  paymentOrderId: string | null;
-  disputeId: string | null;
-  paymentMode: PaymentMode;
-  provider: string;
-  eventType: string;
-  source: string;
-  previousState: string | null;
-  nextState: string | null;
-  amountPaise: number | null;
-  actorId: string | null;
-  message: string;
-  metadata: Record<string, unknown> | null;
+  uploadedById: string;
+  originalFilename: string;
+  mimeType: string;
+  sizeBytes: number;
+  downloadUrl: string;
   createdAt: string;
 }
 
 export interface JobDisputeSummary {
   id: string;
+  jobId: string;
   status: DisputeStatus;
+  reasonCategory: DisputeReasonCategory;
   decision: DisputeResolutionDecision | null;
   reason: string;
   evidenceNotes: string | null;
+  evidenceUrls: string[];
+  respondentResponse: string | null;
+  respondedAt: string | null;
   resolutionNote: string | null;
   raisedById: string;
   againstUserId: string;
   resolvedAt: string | null;
   createdAt: string;
-}
-
-export interface JobSplitSettlementItem {
-  id: string;
-  paymentOrderId: string;
-  vendorId: string;
-  splitAmountPaise: number;
-  commissionAmountPaise: number;
-  splitMode: string;
-  settlementId: string | null;
-  utr: string | null;
-  settlementStatus: SplitOrderStatus;
-  settledAmountPaise: number | null;
-  serviceChargePaise: number | null;
-  serviceTaxPaise: number | null;
-  settlementEligibilityAt: string | null;
-  settlementInitiatedAt: string | null;
-  settledAt: string | null;
-  failureReason: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface JobRefundItem {
-  id: string;
-  paymentOrderId: string;
-  refundId: string;
-  cfRefundId: string | null;
-  amountPaise: number;
-  reason: string;
-  sandboxSimulationStatus: string | null;
-  status: RefundStatus;
-  refundArn: string | null;
-  initiatedById: string;
-  processedAt: string | null;
-  failureReason: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface JobPaymentOrderItem {
-  id: string;
-  jobId: string;
-  paymentMode: PaymentMode;
-  provider: string;
-  orderId: string;
-  cfOrderId: string | null;
-  cfPaymentId: string | null;
-  paymentSessionId: string | null;
-  payerId: string;
-  payeeId: string;
-  currency: string;
-  acceptedBidSnapshotPaise: number;
-  grossAmountPaise: number;
-  platformFeeBps: number;
-  platformFeePaise: number;
-  makerSharePaise: number;
-  refundedAmountPaise: number;
-  status: PaymentStatus;
-  splitStatus: SplitOrderStatus;
-  isSandbox: boolean;
-  isSimulated: boolean;
-  paidAt: string | null;
-  webhookReceivedAt: string | null;
-  expiresAt: string | null;
-  failureReason: string | null;
-  createdAt: string;
-  updatedAt: string;
-  splitSettlement: JobSplitSettlementItem | null;
-  refunds: JobRefundItem[];
-}
-
-export interface JobPaymentOverviewResponse {
-  sandbox: CashfreeSandboxInfo;
-  job: {
+  evidenceAttachments: DisputeEvidenceAttachmentItem[];
+  raisedBy?: {
     id: string;
-    title: string;
-    jobStatus: JobStatus;
-    paymentState: JobPaymentState;
-    agreedPricePaise: number;
-    agreedDeadline: string;
-    requesterId: string;
-    providerId: string;
-    viewerRole: "REQUESTER" | "PROVIDER" | "ADMIN";
+    profile: { fullName: string; username: string; profileImageUrl: string | null } | null;
   };
-  breakdown: {
-    grossAmountPaise: number;
-    platformFeeBps: number;
-    platformFeePaise: number;
-    makerSharePaise: number;
+  againstUser?: {
+    id: string;
+    profile: { fullName: string; username: string; profileImageUrl: string | null } | null;
   };
-  makerPayoutReady: boolean;
-  makerVendorStatus: VendorStatus | null;
-  activeOrder: JobPaymentOrderItem | null;
-  orders: JobPaymentOrderItem[];
-  paymentEvents: PaymentEventItem[];
-  disputes: JobDisputeSummary[];
 }
 
-export interface MakerEarningsResponse {
-  sandbox: CashfreeSandboxInfo;
-  payoutAccount: MakerPayoutAccountItem | null;
-  summary: {
-    paidOrdersCount: number;
-    grossEarnedPaise: number;
-    platformFeesPaise: number;
-    netMakerSharePaise: number;
-    settledPaise: number;
-    pendingSettlementPaise: number;
-    refundedPaise: number;
+export type PlanRoleScope = "CLIENT" | "MAKER";
+export type PlanBillingKind = "FREE" | "PER_REQUEST" | "WEEKLY_SUBSCRIPTION";
+export type PlanSubscriptionStatus = "ACTIVE" | "EXPIRED" | "CANCELLED";
+export type PlanPaymentStatus = "NOT_REQUIRED" | "PENDING" | "PAID";
+
+export interface PlanDefinitionItem {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  roleScope: PlanRoleScope;
+  billingKind: PlanBillingKind;
+  pricePaise: number | null;
+  durationDays: number | null;
+  isDefined: boolean;
+  isAvailableForPurchase: boolean;
+  isActive: boolean;
+  features: string[];
+}
+
+export interface UserPlanSubscriptionItem {
+  id: string;
+  userId: string;
+  planId: string;
+  roleScope: PlanRoleScope;
+  status: PlanSubscriptionStatus;
+  paymentStatus: PlanPaymentStatus;
+  startedAt: string;
+  expiresAt: string | null;
+  renewalEnabled: boolean;
+  cancelledAt: string | null;
+  plan: PlanDefinitionItem;
+}
+
+export interface MonetisationConfigSummary {
+  launchModeEnabled: boolean;
+  freeLaunchActive: boolean;
+  clientRequestFeePaise: number | null;
+  makerWeeklyPricePaise: number | null;
+  notes: string | null;
+}
+
+export interface MonetisationOverviewResponse {
+  config: MonetisationConfigSummary & { updatedAt: string };
+  plans: PlanDefinitionItem[];
+}
+
+export interface MyMonetisationResponse {
+  config: MonetisationConfigSummary;
+  entitlements: {
+    freeLaunchActive: boolean;
+    canPostAssignment: boolean;
+    effectiveRequestFeePaise: number;
+    canSubmitBid: boolean;
+    unlimitedBids: boolean;
   };
-  orders: Array<
-    JobPaymentOrderItem & {
-      job: {
-        id: string;
-        title: string;
-        jobStatus: JobStatus;
-        agreedPricePaise: number;
-        agreedDeadline: string;
-      };
-      payer: {
-        id: string;
-        fullName: string;
-        username: string;
-        profileImageUrl: string | null;
-      };
-    }
-  >;
+  activeClientSubscription: UserPlanSubscriptionItem | null;
+  activeMakerSubscription: UserPlanSubscriptionItem | null;
+  subscriptions: UserPlanSubscriptionItem[];
+  plans: PlanDefinitionItem[];
+  history: Array<{
+    id: string;
+    planId: string;
+    roleScope: PlanRoleScope;
+    eventType: string;
+    priceSnapshotPaise: number | null;
+    notes: string | null;
+    createdAt: string;
+    plan: {
+      id: string;
+      code: string;
+      name: string;
+      roleScope: PlanRoleScope;
+      billingKind: PlanBillingKind;
+    };
+  }>;
 }
 
 export class ApiClientError extends Error {
