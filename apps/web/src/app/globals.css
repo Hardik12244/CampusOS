@@ -48,3 +48,65 @@
   background-image: linear-gradient(to right, rgba(23, 23, 23, 0.03) 1px, transparent 1px);
   background-size: 96px 100%;
 }
+
+/* Staggered homepage reveal triggered only when CampusIntro transitions out */
+@keyframes campusIntroRevealUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes campusIntroRevealDown {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+html[data-campus-intro="pending"] header,
+html[data-campus-intro="pending"] main > * {
+  opacity: 0;
+}
+
+html[data-campus-intro="revealing"] header {
+  animation: campusIntroRevealDown 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+html[data-campus-intro="revealing"] main h1 {
+  animation: campusIntroRevealUp 560ms cubic-bezier(0.22, 1, 0.36, 1) 70ms both;
+}
+
+html[data-campus-intro="revealing"] main section > div:first-child > p {
+  animation: campusIntroRevealUp 540ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+}
+
+html[data-campus-intro="revealing"] main section > div:first-child > div:last-child {
+  animation: campusIntroRevealUp 540ms cubic-bezier(0.22, 1, 0.36, 1) 210ms both;
+}
+
+html[data-campus-intro="revealing"] main section .grid > * {
+  animation: campusIntroRevealUp 560ms cubic-bezier(0.22, 1, 0.36, 1) 260ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-campus-intro="pending"] header,
+  html[data-campus-intro="pending"] main > *,
+  html[data-campus-intro="revealing"] header,
+  html[data-campus-intro="revealing"] main h1,
+  html[data-campus-intro="revealing"] main section > div:first-child > p,
+  html[data-campus-intro="revealing"] main section > div:first-child > div:last-child,
+  html[data-campus-intro="revealing"] main section .grid > * {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
